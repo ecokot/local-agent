@@ -968,3 +968,133 @@ def test_completed_plan_progress_survives_sqlite_connection_restart(tmp_path):
         restarted_recorder.close()
         restarted_approvals.close()
         restarted_state.close()
+
+
+
+def test_orchestrator_resumes_approved_step_after_full_sqlite_restart(tmp_path):
+    database = tmp_path / "agent.db"
+    trace_directory = tmp_path / "traces"
+
+    def make_components():
+        state = StateManager(database)
+        approvals = ApprovalManager(
+            connection=state.connection,
+            state_manager=state,
+        )
+        recorder = ExecutionRecorder(database, trace_directory)
+        tools = {
+            name: FakeTool(name)
+            for name in (
+                "list_directory",
+                "read_file",
+                "create_file",
+                "write_file",
+                "get_diff",
+                "run_command",
+                "run_tests",
+            )
+        }
+        tools["git"] = FakeGitTool()
+        tool_executor = ToolExecutor(
+            approval_manager=approvals,
+            execution_recorder=recorder,
+            **{
+                name: tool
+                for name, tool in tools.items()
+                if name != "git"
+            },
+            git_tool=tools["git"],
+        )
+        adapter = ToolExecutorAdapter(tool_executor, state_manager=state)
+        orchestrator = Orchestrator(
+            state_manager=state,
+            approval_manager=approvals,
+            planner=StubPlanner(),
+            executor=adapter,
+            reviewer=RecordingReviewer(),
+            verification_executor=PassingVerificationExecutor(),
+        )
+        return state, approvals, recorder, tools, adapter, orchestrator
+
+    state, approvals, recorder, tools, adapter, orchestrator = (
+        make_components()
+    )
+    task_id = state.create_task("Resume an approved plan after restart")
+    state.transition(task_id, TaskStatus.RUNNING)
+    plan = Plan(
+        summary="List and create",
+        verification_criteria=[
+            {
+                "id": "tests",
+                "type": "pytest",
+                "description": "Run the project test suite",
+                "parameters": {},
+            }
+        ],
+        steps=[
+            {
+                "description": "List root",
+                "action": "list_directory",
+                "parameters": {"path": ".", "max_entries": 5},
+            },
+            {
+                "description": "Create result",
+                "action": "create_file",
+                "parameters": {"path": "result.txt", "content": "ok"},
+            },
+        ],
+    )
+    plan_approval = approvals.request_approval(
+        task_id,
+        "PLAN_APPROVAL",
+        {"plan": plan.model_dump(mode="json"), "revision": 0},
+    )
+    approvals.approve(plan_approval.approval_id)
+
+    waiting = orchestrator.execute_approved_plan(plan_approval.approval_id)
+    assert waiting.waiting_for_approval is True
+    assert len(tools["list_directory"].calls) == 1
+    assert tools["create_file"].calls == []
+
+    recorder.close()
+    approvals.close()
+    state.close()
+
+    restarted_state, restarted_approvals, restarted_recorder, restarted_tools, (
+        restarted_adapter
+    ), restarted_orchestrator = make_components()
+    try:
+        from local_agent.recovery_manager import RecoveryManager
+
+        recovery = RecoveryManager(
+            restarted_state,
+            restarted_recorder,
+            restarted_approvals,
+        )
+        classified = recovery.recover()
+        assert classified.waiting_for_approval_task_ids == (task_id,)
+
+        restarted_approvals.approve(waiting.pending_approval_id)
+        classified_after_approval = recovery.recover()
+        assert classified_after_approval.recovered_task_ids == ()
+        assert any(
+            item.task_id == task_id
+            for item in classified_after_approval.unresolved_tasks
+        )
+
+        review = restarted_orchestrator.execute_approved_plan(
+            plan_approval.approval_id
+        )
+
+        assert review.approved is True
+        assert restarted_state.get_state(task_id) == TaskStatus.SUCCEEDED
+        assert restarted_tools["list_directory"].calls == []
+        assert len(restarted_tools["create_file"].calls) == 1
+        assert (
+            restarted_state.get_execution_progress(task_id)["status"]
+            == "COMPLETED"
+        )
+    finally:
+        restarted_recorder.close()
+        restarted_approvals.close()
+        restarted_state.close()
