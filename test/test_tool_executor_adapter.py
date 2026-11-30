@@ -1,3 +1,5 @@
+import json
+
 from local_agent.agents.stubs import StubPlanner
 from local_agent.agents.tool_executor_adapter import ToolExecutorAdapter
 from local_agent.approval_manager import ApprovalManager
@@ -105,7 +107,7 @@ def build_environment(tmp_path):
         **{name: tool for name, tool in tools.items() if name != "git"},
         git_tool=tools["git"],
     )
-    adapter = ToolExecutorAdapter(tool_executor)
+    adapter = ToolExecutorAdapter(tool_executor, state_manager=state)
     task_id = state.create_task("Execute approved plan")
     state.transition(task_id, TaskStatus.RUNNING)
     return state, approvals, recorder, tools, adapter, task_id
@@ -677,5 +679,104 @@ def test_adapter_executes_read_only_git_action_through_tool_executor(tmp_path):
         executions = recorder.get_executions_for_task(task_id)
         assert len(executions) == 1
         assert recorder.get_status(executions[0].execution_id) == "SUCCEEDED"
+    finally:
+        close_environment(environment)
+
+
+
+def test_completed_steps_survive_adapter_recreation_without_replay(tmp_path):
+    environment = build_environment(tmp_path)
+    state, approvals, recorder, tools, adapter, task_id = environment
+
+    try:
+        plan = Plan(
+            summary="Run two read-only steps",
+            verification_criteria=[
+                {
+                    "id": "tests",
+                    "type": "pytest",
+                    "description": "Run the project test suite",
+                    "parameters": {},
+                }
+            ],
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                },
+                {
+                    "description": "List source",
+                    "action": "list_directory",
+                    "parameters": {"path": "src", "max_entries": 5},
+                },
+            ],
+        )
+
+        first = adapter.execute(task_id, plan)
+        assert first.success is True
+        assert len(tools["list_directory"].calls) == 2
+
+        adapter.clear_progress(task_id)
+        restored_adapter = ToolExecutorAdapter(
+            adapter._tool_executor,
+            state_manager=state,
+        )
+        restored = restored_adapter.execute(task_id, plan)
+
+        assert restored.success is True
+        assert restored.step_results == first.step_results
+        assert len(tools["list_directory"].calls) == 2
+        persisted = state.get_execution_progress(task_id)
+        assert persisted["status"] == "COMPLETED"
+        assert persisted["next_step"] == 2
+    finally:
+        close_environment(environment)
+
+
+def test_in_progress_step_is_not_replayed_after_adapter_recreation(tmp_path):
+    environment = build_environment(tmp_path)
+    state, _, _, tools, adapter, task_id = environment
+
+    try:
+        plan = Plan(
+            summary="One step",
+            verification_criteria=[
+                {
+                    "id": "tests",
+                    "type": "pytest",
+                    "description": "Run the project test suite",
+                    "parameters": {},
+                }
+            ],
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                }
+            ],
+        )
+        # Simulate a process interruption after the durable pre-dispatch write.
+        progress = adapter._load_or_create_progress(
+            task_id, plan, None, 0
+        )
+        states = json.loads(
+            state.get_execution_progress(task_id)["steps_json"]
+        )
+        states[0]["status"] = "IN_PROGRESS"
+        adapter._save_progress(
+            task_id, progress, None, 0, "IN_PROGRESS", None, states
+        )
+
+        restored_adapter = ToolExecutorAdapter(
+            adapter._tool_executor,
+            state_manager=state,
+        )
+        result = restored_adapter.execute(task_id, plan)
+
+        assert result.success is False
+        assert "automatic replay is blocked" in result.errors[0]
+        assert tools["list_directory"].calls == []
     finally:
         close_environment(environment)
