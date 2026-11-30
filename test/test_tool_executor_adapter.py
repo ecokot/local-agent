@@ -737,6 +737,9 @@ def test_completed_steps_survive_adapter_recreation_without_replay(tmp_path):
 
         assert restored.success is True
         assert restored.step_results == first.step_results
+        repeated = restored_adapter.execute(task_id, plan)
+        assert repeated.success is True
+        assert repeated.step_results == first.step_results
         assert len(tools["list_directory"].calls) == 2
         persisted = state.get_execution_progress(task_id)
         assert persisted["status"] == "COMPLETED"
