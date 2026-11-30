@@ -402,6 +402,10 @@ class ToolExecutorAdapter:
                 "COMPLETED", "FAILED",
             }:
                 raise ValueError("unknown persisted step status")
+            if state.get("status") == "COMPLETED":
+                cls._validate_completed_result(
+                    state.get("result"), plan.steps[index], index
+                )
             if index < next_step and state.get("status") != "COMPLETED":
                 raise ValueError("completed prefix is inconsistent")
         if row["status"] == "WAITING_FOR_APPROVAL":
@@ -427,6 +431,57 @@ class ToolExecutorAdapter:
                 raise ValueError("next running step is not marked NOT_STARTED")
         if row["status"] == "FAILED" and row["pending_approval_id"] is not None:
             raise ValueError("failed execution has a pending approval ID")
+
+    @staticmethod
+    def _validate_completed_result(
+            result: Any,
+            step: PlanStep,
+            step_index: int,
+    ) -> None:
+        if not isinstance(result, dict):
+            raise ValueError(
+                f"completed step {step_index} has no valid result object"
+            )
+        required_fields = {
+            "step_index", "description", "action", "parameters",
+            "execution_id", "result",
+        }
+        missing_fields = required_fields - result.keys()
+        if missing_fields:
+            missing = ", ".join(sorted(missing_fields))
+            raise ValueError(
+                f"completed step {step_index} result is missing fields: {missing}"
+            )
+        stored_index = result["step_index"]
+        if (
+            not isinstance(stored_index, int)
+            or isinstance(stored_index, bool)
+            or stored_index != step_index
+        ):
+            raise ValueError(
+                f"completed step {step_index} result has a mismatched step_index"
+            )
+        if result["description"] != step.description:
+            raise ValueError(
+                f"completed step {step_index} result has a mismatched description"
+            )
+        if result["action"] != step.action:
+            raise ValueError(
+                f"completed step {step_index} result has a mismatched action"
+            )
+        if result["parameters"] != step.parameters:
+            raise ValueError(
+                f"completed step {step_index} result has mismatched parameters"
+            )
+        execution_id = result["execution_id"]
+        if not isinstance(execution_id, str) or not execution_id.strip():
+            raise ValueError(
+                f"completed step {step_index} result has an invalid execution_id"
+            )
+        if not isinstance(result["result"], dict):
+            raise ValueError(
+                f"completed step {step_index} has an invalid tool result payload"
+            )
 
     @staticmethod
     def _not_started_state(step: PlanStep) -> dict[str, Any]:
