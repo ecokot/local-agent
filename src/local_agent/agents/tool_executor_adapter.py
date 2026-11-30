@@ -439,7 +439,7 @@ class ToolExecutorAdapter:
             step_index: int,
     ) -> None:
         if not isinstance(result, dict):
-            raise ValueError(
+            raise TypeError(
                 f"completed step {step_index} has no valid result object"
             )
         required_fields = {
