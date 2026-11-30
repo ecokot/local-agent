@@ -1,3 +1,5 @@
+import hashlib
+import json
 import sqlite3
 
 import pytest
@@ -16,6 +18,7 @@ from local_agent.execution.tools.run_command import RunCommandTool
 from local_agent.execution.tools.run_tests import RunTestsTool
 from local_agent.execution.tools.write_file import WriteFileTool
 from local_agent.models import ApprovalStatus
+from local_agent.models.plan import Plan
 from local_agent.recovery_manager import RecoveryError, RecoveryManager
 from local_agent.state_manager import StateManager, TaskStatus
 
@@ -649,3 +652,88 @@ def test_recovery_keeps_prior_success_when_later_task_history_is_invalid(
 
     assert state_manager.get_state(successful_task) == TaskStatus.SUCCEEDED
     assert state_manager.get_state(invalid_task) == TaskStatus.RUNNING
+
+
+
+def test_durable_plan_progress_prevents_recovering_single_tool_as_task_success(
+    components,
+    running_task,
+):
+    state_manager, recorder, recovery = components
+    execution_id = recorder.start_execution(running_task)
+    recorder.finish_execution(execution_id)
+
+    plan = Plan(
+        summary="Plan with a completed first step",
+        verification_criteria=[
+            {
+                "id": "tests",
+                "type": "pytest",
+                "description": "Run tests",
+                "parameters": {},
+            }
+        ],
+        steps=[
+            {
+                "description": "List root",
+                "action": "list_directory",
+                "parameters": {"path": ".", "max_entries": 5},
+            }
+        ],
+    )
+    plan_json = json.dumps(
+        plan.model_dump(mode="json"),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    plan_hash = hashlib.sha256(plan_json.encode("utf-8")).hexdigest()
+    step_signature = [
+        "list_directory",
+        json.dumps(
+            {"path": ".", "max_entries": 5},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ),
+    ]
+    state_manager.save_execution_progress(
+        running_task,
+        {
+            "approval_id": "plan-approval",
+            "revision": 0,
+            "plan_json": plan_json,
+            "plan_hash": plan_hash,
+            "next_step": 1,
+            "steps_json": json.dumps(
+                [
+                    {
+                        "status": "COMPLETED",
+                        "signature": step_signature,
+                        "result": {
+                            "step_index": 0,
+                            "description": "List root",
+                            "action": "list_directory",
+                            "parameters": {"path": ".", "max_entries": 5},
+                            "execution_id": execution_id,
+                            "result": {"entries": []},
+                        },
+                    }
+                ],
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+            "status": "COMPLETED",
+            "pending_approval_id": None,
+        },
+    )
+
+    result = recovery.recover()
+
+    assert state_manager.get_state(running_task) == TaskStatus.RUNNING
+    assert result.recovered_task_ids == ()
+    assert len(result.unresolved_tasks) == 1
+    assert "verification/review may still be incomplete" in (
+        result.unresolved_tasks[0].reason
+    )
+    assert "does not execute tools" in result.unresolved_tasks[0].reason
