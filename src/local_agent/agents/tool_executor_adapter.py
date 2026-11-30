@@ -100,8 +100,10 @@ class ToolExecutorAdapter:
             return ExecutionResult(
                 success=False,
                 errors=[
-                    "Execution stopped with an unresolved in-progress step; "
-                    "automatic replay is blocked because its outcome is unknown."
+                    (
+                        "Execution stopped with an unresolved in-progress step; "
+                        "automatic replay is blocked because its outcome is unknown."
+                    )
                 ],
                 step_results=deepcopy(progress.step_results),
             )
@@ -139,14 +141,11 @@ class ToolExecutorAdapter:
                 "IN_PROGRESS", None, step_states,
             )
 
-            try:
-                tool_result = self._tool_executor.execute(
-                    task_id, step.action, step.parameters
-                )
-            except Exception:
-                # Keep IN_PROGRESS durable: the external side effect may have
-                # happened even if the process did not receive its result.
-                raise
+            # Keep IN_PROGRESS durable if execute raises: the external side
+            # effect may have happened even if the process did not receive its result.
+            tool_result = self._tool_executor.execute(
+                task_id, step.action, step.parameters
+            )
 
             if tool_result.status == ToolExecutionStatus.WAITING_FOR_APPROVAL:
                 step_states[step_index] = {
@@ -394,7 +393,7 @@ class ToolExecutorAdapter:
             raise ValueError("next step is outside the plan")
         for index, state in enumerate(states):
             if not isinstance(state, dict):
-                raise ValueError("step state must be an object")
+                raise TypeError("step state must be an object")
             expected_signature = list(cls._step_signature(plan.steps[index]))
             if state.get("signature") != expected_signature:
                 raise ValueError("step signature does not match plan")
@@ -473,8 +472,10 @@ class ToolExecutorAdapter:
                 return ExecutionResult(
                     success=False,
                     errors=[
-                        "The plan changed while execution was waiting. "
-                        "A new plan cannot replace a suspended execution."
+                        (
+                            "The plan changed while execution was waiting. "
+                            "A new plan cannot replace a suspended execution."
+                        )
                     ],
                     step_results=deepcopy(progress.step_results),
                 )
