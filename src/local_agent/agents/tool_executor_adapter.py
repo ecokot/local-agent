@@ -254,6 +254,18 @@ class ToolExecutorAdapter:
                 raise ValueError(
                     "approved plan identity was reused with different content"
                 )
+        elif approval_id is not None:
+            if row["approval_id"] == approval_id:
+                raise ValueError(
+                    "plan approval ID was reused with a different revision"
+                )
+            if (
+                row["approval_id"] is None
+                or revision != row["revision"] + 1
+            ):
+                raise ValueError(
+                    "new plan approval must advance the stored revision by one"
+                )
 
         if row["status"] in {"WAITING_FOR_APPROVAL", "IN_PROGRESS"}:
             raise ValueError(
