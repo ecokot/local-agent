@@ -69,6 +69,16 @@ class Orchestrator:
 
         plan = Plan.model_validate(approval.parameters["plan"])
 
+        set_context = getattr(
+            self.executor, "set_plan_approval_context", None
+        )
+        if callable(set_context):
+            set_context(
+                task_id,
+                approval.approval_id,
+                approval.parameters.get("revision", 0),
+            )
+
         try:
             result = self.executor.execute(task_id, plan)
         except Exception:
