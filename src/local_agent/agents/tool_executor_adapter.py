@@ -254,6 +254,10 @@ class ToolExecutorAdapter:
                 raise ValueError(
                     "approved plan identity was reused with different content"
                 )
+        elif approval_id is None and row["approval_id"] is not None:
+            raise ValueError(
+                "the approved plan identity is required to restore progress"
+            )
         elif approval_id is not None:
             if row["approval_id"] == approval_id:
                 raise ValueError(
