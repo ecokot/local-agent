@@ -384,6 +384,14 @@ def test_orchestrator_resumes_after_action_approval_and_reviews_real_results(
         )
 
         assert first_result.waiting_for_approval is True
+        persisted = state.get_execution_progress(task_id)
+        assert persisted["approval_id"] == plan_approval.approval_id
+        assert persisted["revision"] == 0
+        assert persisted["status"] == "WAITING_FOR_APPROVAL"
+        assert (
+            persisted["pending_approval_id"]
+            == first_result.pending_approval_id
+        )
         assert reviewer.result is None
         assert state.get_state(task_id) == TaskStatus.WAITING_FOR_APPROVAL
         assert tools["create_file"].calls == []
@@ -552,6 +560,9 @@ def test_revised_plan_reuses_completed_steps_without_running_them_twice(
         assert len(recorder.get_executions_for_task(task.task_id)) == 2
         assert len(state.get_review_history(task.task_id)) == 2
         assert task.task_id not in adapter._progress
+        persisted = state.get_execution_progress(task.task_id)
+        assert persisted["revision"] == 1
+        assert persisted["status"] == "COMPLETED"
     finally:
         close_environment(environment)
 
