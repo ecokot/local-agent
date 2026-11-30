@@ -697,7 +697,7 @@ def test_adapter_executes_read_only_git_action_through_tool_executor(tmp_path):
 
 def test_completed_steps_survive_adapter_recreation_without_replay(tmp_path):
     environment = build_environment(tmp_path)
-    state, approvals, recorder, tools, adapter, task_id = environment
+    state, _approvals, _recorder, tools, adapter, task_id = environment
 
     try:
         plan = Plan(
@@ -896,7 +896,7 @@ def test_corrupt_plan_snapshot_is_rejected_before_tool_execution(tmp_path):
 
 def test_completed_plan_progress_survives_sqlite_connection_restart(tmp_path):
     environment = build_environment(tmp_path)
-    state, _, _, tools, adapter, task_id = environment
+    _state, _, _, tools, adapter, task_id = environment
     database = tmp_path / "agent.db"
     trace_directory = tmp_path / "traces"
     plan = Plan(
@@ -1019,7 +1019,7 @@ def test_orchestrator_resumes_approved_step_after_full_sqlite_restart(tmp_path):
         )
         return state, approvals, recorder, tools, adapter, orchestrator
 
-    state, approvals, recorder, tools, adapter, orchestrator = (
+    state, approvals, recorder, tools, _adapter, orchestrator = (
         make_components()
     )
     task_id = state.create_task("Resume an approved plan after restart")
@@ -1068,7 +1068,7 @@ def test_orchestrator_resumes_approved_step_after_full_sqlite_restart(tmp_path):
         restarted_approvals,
         restarted_recorder,
         restarted_tools,
-        restarted_adapter,
+        _restarted_adapter,
         restarted_orchestrator,
     ) = make_components()
     try:
