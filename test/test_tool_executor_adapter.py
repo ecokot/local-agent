@@ -1113,6 +1113,7 @@ def test_orchestrator_resumes_approved_step_after_full_sqlite_restart(tmp_path):
 @pytest.mark.parametrize(
     ("field", "value"),
     [
+        ("__whole__", {}),
         ("__whole__", None),
         ("step_index", 99),
         ("action", "write_file"),
