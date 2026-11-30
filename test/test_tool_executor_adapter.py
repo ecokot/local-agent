@@ -1119,7 +1119,7 @@ def test_orchestrator_resumes_approved_step_after_full_sqlite_restart(tmp_path):
         ("action", "write_file"),
         ("parameters", {}),
         ("execution_id", ""),
-        ("result", None),
+        ("__remove_result__", None),
     ],
 )
 def test_corrupt_completed_step_result_is_rejected_without_success(
@@ -1158,6 +1158,8 @@ def test_corrupt_completed_step_result_is_rejected_without_success(
         step_states = json.loads(record["steps_json"])
         if field == "__whole__":
             step_states[0]["result"] = value
+        elif field == "__remove_result__":
+            step_states[0]["result"].pop("result")
         else:
             step_states[0]["result"][field] = value
         state.connection.execute(
