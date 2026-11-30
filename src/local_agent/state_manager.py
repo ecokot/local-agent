@@ -329,7 +329,7 @@ class StateManager:
         except json.JSONDecodeError as exc:
             raise ValueError("Execution progress contains invalid JSON") from exc
         if not isinstance(plan_data, dict) or not isinstance(steps_data, list):
-            raise ValueError("Execution progress JSON has an invalid shape")
+            raise TypeError("Execution progress JSON has an invalid shape")
         if self.connection.in_transaction:
             raise RuntimeError(
                 "Cannot save execution progress while a transaction is active"
