@@ -292,7 +292,7 @@ class StateManager:
             "approval_id", "revision", "plan_json", "plan_hash",
             "next_step", "steps_json", "status", "pending_approval_id",
         }
-        if set(record) != required:
+        if not isinstance(record, dict) or set(record) != required:
             raise ValueError("Invalid execution progress record fields")
         if (
             not isinstance(record["revision"], int)
@@ -303,33 +303,71 @@ class StateManager:
             or record["next_step"] < 0
         ):
             raise ValueError("Invalid execution progress counters")
-        self.get_task(task_id)
-        values = (
-            record["approval_id"], record["revision"], record["plan_json"],
-            record["plan_hash"], record["next_step"], record["steps_json"],
-            record["status"], record["pending_approval_id"],
-            datetime.now(UTC).isoformat(), task_id,
-        )
-        self.connection.execute(
-            """
-            INSERT INTO execution_progress (
-                approval_id, revision, plan_json, plan_hash, next_step,
-                steps_json, status, pending_approval_id, updated_at, task_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(task_id) DO UPDATE SET
-                approval_id=excluded.approval_id,
-                revision=excluded.revision,
-                plan_json=excluded.plan_json,
-                plan_hash=excluded.plan_hash,
-                next_step=excluded.next_step,
-                steps_json=excluded.steps_json,
-                status=excluded.status,
-                pending_approval_id=excluded.pending_approval_id,
-                updated_at=excluded.updated_at
-            """,
-            values,
-        )
-        self.connection.commit()
+        if record["approval_id"] is not None and (
+            not isinstance(record["approval_id"], str)
+            or not record["approval_id"]
+        ):
+            raise ValueError("Invalid plan approval ID")
+        if record["pending_approval_id"] is not None and (
+            not isinstance(record["pending_approval_id"], str)
+            or not record["pending_approval_id"]
+        ):
+            raise ValueError("Invalid pending approval ID")
+        for field_name in ("plan_json", "plan_hash", "steps_json", "status"):
+            if not isinstance(record[field_name], str) or not record[field_name]:
+                raise ValueError(
+                    f"Execution progress {field_name} must be a non-empty string"
+                )
+        if record["status"] not in {
+            "RUNNING", "WAITING_FOR_APPROVAL", "IN_PROGRESS",
+            "COMPLETED", "FAILED",
+        }:
+            raise ValueError("Invalid execution progress status")
+        try:
+            plan_data = json.loads(record["plan_json"])
+            steps_data = json.loads(record["steps_json"])
+        except json.JSONDecodeError as exc:
+            raise ValueError("Execution progress contains invalid JSON") from exc
+        if not isinstance(plan_data, dict) or not isinstance(steps_data, list):
+            raise ValueError("Execution progress JSON has an invalid shape")
+        if self.connection.in_transaction:
+            raise RuntimeError(
+                "Cannot save execution progress while a transaction is active"
+            )
+
+        try:
+            self.connection.execute("BEGIN IMMEDIATE")
+            self.get_task(task_id)
+            values = (
+                record["approval_id"], record["revision"], record["plan_json"],
+                record["plan_hash"], record["next_step"], record["steps_json"],
+                record["status"], record["pending_approval_id"],
+                datetime.now(UTC).isoformat(), task_id,
+            )
+            self.connection.execute(
+                """
+                INSERT INTO execution_progress (
+                    approval_id, revision, plan_json, plan_hash, next_step,
+                    steps_json, status, pending_approval_id, updated_at, task_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(task_id) DO UPDATE SET
+                    approval_id=excluded.approval_id,
+                    revision=excluded.revision,
+                    plan_json=excluded.plan_json,
+                    plan_hash=excluded.plan_hash,
+                    next_step=excluded.next_step,
+                    steps_json=excluded.steps_json,
+                    status=excluded.status,
+                    pending_approval_id=excluded.pending_approval_id,
+                    updated_at=excluded.updated_at
+                """,
+                values,
+            )
+            self.connection.commit()
+        except Exception:
+            if self.connection.in_transaction:
+                self.connection.rollback()
+            raise
 
     def get_execution_progress(self, task_id: str) -> dict[str, Any] | None:
         row = self.connection.execute(
