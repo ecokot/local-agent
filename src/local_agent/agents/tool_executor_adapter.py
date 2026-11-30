@@ -251,7 +251,8 @@ class ToolExecutorAdapter:
 
         if row["status"] in {"WAITING_FOR_APPROVAL", "IN_PROGRESS"}:
             raise ValueError(
-                "a suspended or indeterminate plan cannot be replaced"
+                "The plan changed while execution was suspended or "
+                "indeterminate; it cannot be replaced."
             )
         if row["status"] != "COMPLETED":
             raise ValueError("only a completed plan can be revised")
