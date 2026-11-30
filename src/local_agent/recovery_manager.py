@@ -4,7 +4,7 @@ from typing import ClassVar
 from local_agent.approval_manager import ApprovalManager
 from local_agent.execution.models import ExecutionEventType
 from local_agent.execution.recorder import ExecutionRecorder
-from local_agent.models import ExecutionStatus
+from local_agent.models import ApprovalStatus, ExecutionStatus
 from local_agent.state_manager import StateManager, TaskStatus
 
 
@@ -132,7 +132,22 @@ class RecoveryManager:
                 self.approval_manager.get_pending_approvals(task_id)
             )
 
+            progress = self.state_manager.get_execution_progress(task_id)
+
             if task.status == TaskStatus.WAITING_FOR_APPROVAL:
+                if progress is not None:
+                    if progress["status"] != "WAITING_FOR_APPROVAL":
+                        raise RecoveryError(
+                            f"Task {task_id} is WAITING_FOR_APPROVAL but its "
+                            "durable execution progress is not waiting"
+                        )
+                    if progress["pending_approval_id"] not in {
+                        approval.approval_id for approval in pending_approvals
+                    }:
+                        raise RecoveryError(
+                            f"Task {task_id} durable pending approval does "
+                            "not match ApprovalManager"
+                        )
                 if not pending_approvals:
                     raise RecoveryError(
                         f"Task {task_id} is WAITING_FOR_APPROVAL "
@@ -163,6 +178,50 @@ class RecoveryManager:
                 continue
 
             if task.status != TaskStatus.RUNNING:
+                continue
+
+            if progress is not None:
+                if progress["status"] == "WAITING_FOR_APPROVAL":
+                    pending_id = progress["pending_approval_id"]
+                    try:
+                        pending_action = self.approval_manager.get_approval(
+                            pending_id
+                        )
+                    except (KeyError, ValueError) as exc:
+                        raise RecoveryError(
+                            f"Task {task_id} has invalid durable pending "
+                            f"approval ID: {pending_id}"
+                        ) from exc
+                    if (
+                        pending_action.task_id != task_id
+                        or pending_action.status != ApprovalStatus.APPROVED
+                        or pending_action.action_type == "PLAN_APPROVAL"
+                    ):
+                        raise RecoveryError(
+                            f"Task {task_id} has waiting execution progress "
+                            "but its action approval is not approved"
+                        )
+                if progress["status"] not in {
+                    "RUNNING", "WAITING_FOR_APPROVAL", "IN_PROGRESS",
+                    "COMPLETED", "FAILED",
+                }:
+                    raise RecoveryError(
+                        f"Task {task_id} has unknown durable execution "
+                        f"status: {progress['status']}"
+                    )
+                unresolved_tasks.append(
+                    UnresolvedTask(
+                        task_id=task_id,
+                        status=task.status,
+                        reason=(
+                            "Durable plan progress is "
+                            f"{progress['status']}; task verification/review "
+                            "may still be incomplete. Continue explicitly "
+                            "through Orchestrator; startup recovery does "
+                            "not execute tools."
+                        ),
+                    )
+                )
                 continue
 
             try:

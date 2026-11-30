@@ -1,3 +1,7 @@
+import json
+
+import pytest
+
 from local_agent.agents.stubs import StubPlanner
 from local_agent.agents.tool_executor_adapter import ToolExecutorAdapter
 from local_agent.approval_manager import ApprovalManager
@@ -105,7 +109,7 @@ def build_environment(tmp_path):
         **{name: tool for name, tool in tools.items() if name != "git"},
         git_tool=tools["git"],
     )
-    adapter = ToolExecutorAdapter(tool_executor)
+    adapter = ToolExecutorAdapter(tool_executor, state_manager=state)
     task_id = state.create_task("Execute approved plan")
     state.transition(task_id, TaskStatus.RUNNING)
     return state, approvals, recorder, tools, adapter, task_id
@@ -382,6 +386,14 @@ def test_orchestrator_resumes_after_action_approval_and_reviews_real_results(
         )
 
         assert first_result.waiting_for_approval is True
+        persisted = state.get_execution_progress(task_id)
+        assert persisted["approval_id"] == plan_approval.approval_id
+        assert persisted["revision"] == 0
+        assert persisted["status"] == "WAITING_FOR_APPROVAL"
+        assert (
+            persisted["pending_approval_id"]
+            == first_result.pending_approval_id
+        )
         assert reviewer.result is None
         assert state.get_state(task_id) == TaskStatus.WAITING_FOR_APPROVAL
         assert tools["create_file"].calls == []
@@ -550,6 +562,9 @@ def test_revised_plan_reuses_completed_steps_without_running_them_twice(
         assert len(recorder.get_executions_for_task(task.task_id)) == 2
         assert len(state.get_review_history(task.task_id)) == 2
         assert task.task_id not in adapter._progress
+        persisted = state.get_execution_progress(task.task_id)
+        assert persisted["revision"] == 1
+        assert persisted["status"] == "COMPLETED"
     finally:
         close_environment(environment)
 
@@ -677,5 +692,492 @@ def test_adapter_executes_read_only_git_action_through_tool_executor(tmp_path):
         executions = recorder.get_executions_for_task(task_id)
         assert len(executions) == 1
         assert recorder.get_status(executions[0].execution_id) == "SUCCEEDED"
+    finally:
+        close_environment(environment)
+
+
+
+def test_completed_steps_survive_adapter_recreation_without_replay(tmp_path):
+    environment = build_environment(tmp_path)
+    state, _approvals, _recorder, tools, adapter, task_id = environment
+
+    try:
+        plan = Plan(
+            summary="Run two read-only steps",
+            verification_criteria=[
+                {
+                    "id": "tests",
+                    "type": "pytest",
+                    "description": "Run the project test suite",
+                    "parameters": {},
+                }
+            ],
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                },
+                {
+                    "description": "List source",
+                    "action": "list_directory",
+                    "parameters": {"path": "src", "max_entries": 5},
+                },
+            ],
+        )
+
+        first = adapter.execute(task_id, plan)
+        assert first.success is True
+        assert len(tools["list_directory"].calls) == 2
+
+        adapter.clear_progress(task_id)
+        restored_adapter = ToolExecutorAdapter(
+            adapter._tool_executor,
+            state_manager=state,
+        )
+        restored = restored_adapter.execute(task_id, plan)
+
+        assert restored.success is True
+        assert restored.step_results == first.step_results
+        repeated = restored_adapter.execute(task_id, plan)
+        assert repeated.success is True
+        assert repeated.step_results == first.step_results
+        assert len(tools["list_directory"].calls) == 2
+        persisted = state.get_execution_progress(task_id)
+        assert persisted["status"] == "COMPLETED"
+        assert persisted["next_step"] == 2
+    finally:
+        close_environment(environment)
+
+
+def test_in_progress_step_is_not_replayed_after_adapter_recreation(tmp_path):
+    environment = build_environment(tmp_path)
+    state, _, _, tools, adapter, task_id = environment
+
+    try:
+        plan = Plan(
+            summary="One step",
+            verification_criteria=[
+                {
+                    "id": "tests",
+                    "type": "pytest",
+                    "description": "Run the project test suite",
+                    "parameters": {},
+                }
+            ],
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                }
+            ],
+        )
+        # Simulate a process interruption after the durable pre-dispatch write.
+        progress = adapter._load_or_create_progress(
+            task_id, plan, None, 0
+        )
+        states = json.loads(
+            state.get_execution_progress(task_id)["steps_json"]
+        )
+        states[0]["status"] = "IN_PROGRESS"
+        adapter._save_progress(
+            task_id, progress, None, 0, "IN_PROGRESS", None, states
+        )
+
+        restored_adapter = ToolExecutorAdapter(
+            adapter._tool_executor,
+            state_manager=state,
+        )
+        result = restored_adapter.execute(task_id, plan)
+
+        assert result.success is False
+        assert "automatic replay is blocked" in result.errors[0]
+        assert tools["list_directory"].calls == []
+    finally:
+        close_environment(environment)
+
+
+
+def test_waiting_approval_survives_adapter_recreation(tmp_path):
+    environment = build_environment(tmp_path)
+    state, approvals, recorder, tools, adapter, task_id = environment
+
+    try:
+        plan = Plan(
+            summary="Inspect then create",
+            verification_criteria=[
+                {
+                    "id": "tests",
+                    "type": "pytest",
+                    "description": "Run the project test suite",
+                    "parameters": {},
+                }
+            ],
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                },
+                {
+                    "description": "Create result",
+                    "action": "create_file",
+                    "parameters": {"path": "result.txt", "content": "ok"},
+                },
+            ],
+        )
+
+        waiting = adapter.execute(task_id, plan)
+        assert waiting.waiting_for_approval is True
+        assert waiting.pending_approval_id is not None
+        assert len(tools["list_directory"].calls) == 1
+        assert tools["create_file"].calls == []
+
+        adapter.clear_progress(task_id)
+        restored_adapter = ToolExecutorAdapter(
+            adapter._tool_executor,
+            state_manager=state,
+        )
+        approvals.approve(waiting.pending_approval_id)
+        completed = restored_adapter.execute(task_id, plan)
+
+        assert completed.success is True
+        assert len(completed.step_results) == 2
+        assert len(tools["list_directory"].calls) == 1
+        assert len(tools["create_file"].calls) == 1
+        assert recorder.get_executions_for_task(task_id)
+        assert state.get_execution_progress(task_id)["status"] == "COMPLETED"
+    finally:
+        close_environment(environment)
+
+
+def test_corrupt_plan_snapshot_is_rejected_before_tool_execution(tmp_path):
+    environment = build_environment(tmp_path)
+    state, _, _, tools, adapter, task_id = environment
+
+    try:
+        plan = Plan(
+            summary="One read-only step",
+            verification_criteria=[
+                {
+                    "id": "tests",
+                    "type": "pytest",
+                    "description": "Run the project test suite",
+                    "parameters": {},
+                }
+            ],
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                }
+            ],
+        )
+        adapter._load_or_create_progress(task_id, plan, None, 0)
+        state.connection.execute(
+            "UPDATE execution_progress SET plan_hash = ? WHERE task_id = ?",
+            ("corrupt-hash", task_id),
+        )
+        state.connection.commit()
+
+        restored_adapter = ToolExecutorAdapter(
+            adapter._tool_executor,
+            state_manager=state,
+        )
+        result = restored_adapter.execute(task_id, plan)
+
+        assert result.success is False
+        assert "hash mismatch" in result.errors[0]
+        assert tools["list_directory"].calls == []
+    finally:
+        close_environment(environment)
+
+
+
+def test_completed_plan_progress_survives_sqlite_connection_restart(tmp_path):
+    environment = build_environment(tmp_path)
+    _state, _, _, tools, adapter, task_id = environment
+    database = tmp_path / "agent.db"
+    trace_directory = tmp_path / "traces"
+    plan = Plan(
+        summary="Completed plan",
+        verification_criteria=[
+            {
+                "id": "tests",
+                "type": "pytest",
+                "description": "Run the project test suite",
+                "parameters": {},
+            }
+        ],
+        steps=[
+            {
+                "description": "List root",
+                "action": "list_directory",
+                "parameters": {"path": ".", "max_entries": 5},
+            }
+        ],
+    )
+
+    first = adapter.execute(task_id, plan)
+    assert first.success is True
+    assert len(tools["list_directory"].calls) == 1
+    close_environment(environment)
+
+    restarted_state = StateManager(database)
+    restarted_approvals = ApprovalManager(
+        connection=restarted_state.connection,
+        state_manager=restarted_state,
+    )
+    restarted_recorder = ExecutionRecorder(database, trace_directory)
+    restarted_tools = {
+        name: FakeTool(name)
+        for name in (
+            "list_directory",
+            "read_file",
+            "create_file",
+            "write_file",
+            "get_diff",
+            "run_command",
+            "run_tests",
+        )
+    }
+    restarted_tools["git"] = FakeGitTool()
+    restarted_tool_executor = ToolExecutor(
+        approval_manager=restarted_approvals,
+        execution_recorder=restarted_recorder,
+        **{
+            name: tool
+            for name, tool in restarted_tools.items()
+            if name != "git"
+        },
+        git_tool=restarted_tools["git"],
+    )
+    restarted_adapter = ToolExecutorAdapter(
+        restarted_tool_executor,
+        state_manager=restarted_state,
+    )
+
+    try:
+        restored = restarted_adapter.execute(task_id, plan)
+
+        assert restored.success is True
+        assert restored.step_results == first.step_results
+        assert all(not tool.calls for tool in restarted_tools.values())
+        assert (
+            restarted_state.get_execution_progress(task_id)["status"]
+            == "COMPLETED"
+        )
+    finally:
+        restarted_recorder.close()
+        restarted_approvals.close()
+        restarted_state.close()
+
+
+
+def test_orchestrator_resumes_approved_step_after_full_sqlite_restart(tmp_path):
+    database = tmp_path / "agent.db"
+    trace_directory = tmp_path / "traces"
+
+    def make_components():
+        state = StateManager(database)
+        approvals = ApprovalManager(
+            connection=state.connection,
+            state_manager=state,
+        )
+        recorder = ExecutionRecorder(database, trace_directory)
+        tools = {
+            name: FakeTool(name)
+            for name in (
+                "list_directory",
+                "read_file",
+                "create_file",
+                "write_file",
+                "get_diff",
+                "run_command",
+                "run_tests",
+            )
+        }
+        tools["git"] = FakeGitTool()
+        tool_executor = ToolExecutor(
+            approval_manager=approvals,
+            execution_recorder=recorder,
+            **{
+                name: tool
+                for name, tool in tools.items()
+                if name != "git"
+            },
+            git_tool=tools["git"],
+        )
+        adapter = ToolExecutorAdapter(tool_executor, state_manager=state)
+        orchestrator = Orchestrator(
+            state_manager=state,
+            approval_manager=approvals,
+            planner=StubPlanner(),
+            executor=adapter,
+            reviewer=RecordingReviewer(),
+            verification_executor=PassingVerificationExecutor(),
+        )
+        return state, approvals, recorder, tools, adapter, orchestrator
+
+    state, approvals, recorder, tools, _adapter, orchestrator = (
+        make_components()
+    )
+    task_id = state.create_task("Resume an approved plan after restart")
+    state.transition(task_id, TaskStatus.RUNNING)
+    plan = Plan(
+        summary="List and create",
+        verification_criteria=[
+            {
+                "id": "tests",
+                "type": "pytest",
+                "description": "Run the project test suite",
+                "parameters": {},
+            }
+        ],
+        steps=[
+            {
+                "description": "List root",
+                "action": "list_directory",
+                "parameters": {"path": ".", "max_entries": 5},
+            },
+            {
+                "description": "Create result",
+                "action": "create_file",
+                "parameters": {"path": "result.txt", "content": "ok"},
+            },
+        ],
+    )
+    plan_approval = approvals.request_approval(
+        task_id,
+        "PLAN_APPROVAL",
+        {"plan": plan.model_dump(mode="json"), "revision": 0},
+    )
+    approvals.approve(plan_approval.approval_id)
+
+    waiting = orchestrator.execute_approved_plan(plan_approval.approval_id)
+    assert waiting.waiting_for_approval is True
+    assert len(tools["list_directory"].calls) == 1
+    assert tools["create_file"].calls == []
+
+    recorder.close()
+    approvals.close()
+    state.close()
+
+    (
+        restarted_state,
+        restarted_approvals,
+        restarted_recorder,
+        restarted_tools,
+        _restarted_adapter,
+        restarted_orchestrator,
+    ) = make_components()
+    try:
+        from local_agent.recovery_manager import RecoveryManager
+
+        recovery = RecoveryManager(
+            restarted_state,
+            restarted_recorder,
+            restarted_approvals,
+        )
+        classified = recovery.recover()
+        assert classified.waiting_for_approval_task_ids == (task_id,)
+
+        restarted_approvals.approve(waiting.pending_approval_id)
+        classified_after_approval = recovery.recover()
+        assert classified_after_approval.recovered_task_ids == ()
+        assert any(
+            item.task_id == task_id
+            for item in classified_after_approval.unresolved_tasks
+        )
+
+        review = restarted_orchestrator.execute_approved_plan(
+            plan_approval.approval_id
+        )
+
+        assert review.approved is True
+        assert restarted_state.get_state(task_id) == TaskStatus.SUCCEEDED
+        assert restarted_tools["list_directory"].calls == []
+        assert len(restarted_tools["create_file"].calls) == 1
+        assert (
+            restarted_state.get_execution_progress(task_id)["status"]
+            == "COMPLETED"
+        )
+    finally:
+        restarted_recorder.close()
+        restarted_approvals.close()
+        restarted_state.close()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("__whole__", {}),
+        ("__whole__", None),
+        ("step_index", 99),
+        ("action", "write_file"),
+        ("parameters", {}),
+        ("execution_id", ""),
+        ("__remove_result__", None),
+    ],
+)
+def test_corrupt_completed_step_result_is_rejected_without_success(
+    tmp_path,
+    field,
+    value,
+):
+    environment = build_environment(tmp_path)
+    state, _, _, tools, adapter, task_id = environment
+
+    try:
+        plan = Plan(
+            summary="Persist one completed step",
+            verification_criteria=[
+                {
+                    "id": "tests",
+                    "type": "pytest",
+                    "description": "Run the project test suite",
+                    "parameters": {},
+                }
+            ],
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                }
+            ],
+        )
+
+        first = adapter.execute(task_id, plan)
+        assert first.success is True
+        assert len(tools["list_directory"].calls) == 1
+
+        record = state.get_execution_progress(task_id)
+        step_states = json.loads(record["steps_json"])
+        if field == "__whole__":
+            step_states[0]["result"] = value
+        elif field == "__remove_result__":
+            step_states[0]["result"].pop("result")
+        else:
+            step_states[0]["result"][field] = value
+        state.connection.execute(
+            "UPDATE execution_progress SET steps_json = ? WHERE task_id = ?",
+            (json.dumps(step_states), task_id),
+        )
+        state.connection.commit()
+
+        restored_adapter = ToolExecutorAdapter(
+            adapter._tool_executor,
+            state_manager=state,
+        )
+        restored = restored_adapter.execute(task_id, plan)
+
+        assert restored.success is False
+        assert restored.errors
+        assert "Persisted execution progress is invalid" in restored.errors[0]
+        assert "completed step 0" in restored.errors[0]
+        assert len(tools["list_directory"].calls) == 1
     finally:
         close_environment(environment)

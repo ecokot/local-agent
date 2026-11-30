@@ -134,9 +134,12 @@
 - transition_in_transaction(task_id: str, new_status: TaskStatus) -> None — выполняет проверенный переход внутри транзакции вызывающего кода; сам не должен использоваться как самостоятельная граница commit.
 - get_task(task_id: str) -> Task — возвращает запись задачи.
 - get_tasks() -> list[Task] — возвращает список задач.
+- save_execution_progress(task_id: str, record: dict[str, Any]) -> None — атомарно обновляет durable snapshot выполнения.
+- get_execution_progress(task_id: str) -> dict[str, Any] | None — возвращает snapshot одной задачи.
+- get_all_execution_progress() -> list[dict[str, Any]] — возвращает все сохранённые snapshots.
 - close() -> None; поддерживается контекстный менеджер __enter__/__exit__.
 
-Данные: таблица задач SQLite; запись содержит идентификатор, описание и статус. Task — неизменяемое представление записи.
+Данные: таблицы tasks, review_history и execution_progress в SQLite. execution_progress хранит для каждой задачи идентификатор и revision одобренного плана, канонический snapshot Plan и SHA-256, индекс следующего шага, упорядоченные статусы/результаты шагов, общий статус выполнения, pending approval ID и время обновления. Запись прогресса сохраняется через save_execution_progress(); чтение выполняется через get_execution_progress() и get_all_execution_progress(). Терминальная очистка runtime-кэша не удаляет эту запись.
 
 Инварианты:
 
@@ -228,7 +231,7 @@
 - Пользователь через ApprovalManager решает, можно ли выполнять план.
 - Executor возвращает ExecutionResult.
 - Reviewer возвращает ReviewResult.
-- Orchestrator принимает решение о конечном статусе задачи на основании результата исполнения и ревью. SUCCEEDED устанавливается только при result.success == True и review.approved == True; неуспешный ExecutionResult всегда приводит к FAILED.
+- Orchestrator принимает решение о конечном статусе задачи на основании результата исполнения, объективного VerificationReport и Reviewer. SUCCEEDED устанавливается только при успешном исполнении, прохождении всех обязательных verification criteria и review.approved == True; Reviewer не может переопределить VerificationReport.
 
 Ограничения:
 
@@ -245,6 +248,31 @@
 Жизненный цикл и проверки: после создания задачи исключения Planner или создания запроса подтверждения переводят CREATED в FAILED. При выполнении допускается только подтверждение типа PLAN_APPROVAL со статусом APPROVED и задача в актуальном состоянии RUNNING. Проверка состояния выполняется до передачи плана Executor, поэтому терминальную задачу нельзя выполнить повторно. Если ToolExecutor обнаруживает действие, требующее подтверждения, ApprovalManager сохраняет запрос отдельного действия и задача переходит в WAITING_FOR_APPROVAL. При одобрении запроса задача возвращается в RUNNING; Orchestrator повторно вызывает Executor, а Adapter продолжает с ожидающего шага. При ожидании Reviewer не вызывается. Отклонение/отмена отдельного действия обрабатывается ApprovalManager и исполнительным контуром. Исключения Executor и Reviewer, неуспешный ExecutionResult и отклонение Reviewer завершают задачу как FAILED. Отклонение ожидающего подтверждения плана фиксируется ApprovalManager, после чего Orchestrator переводит задачу в CANCELLED. Несколько задач могут одновременно находиться в WAITING_FOR_APPROVAL; глобального ограничения на одну активную задачу нет.
 
 Ошибки: ошибки доступа к задаче/подтверждению, ошибки проверки статуса и валидации Plan, а также ошибки Planner/Executor/Reviewer. Исключения этапов подготовки и выполнения повторно выбрасываются вызывающему коду после обновления состояния задачи.
+
+### 3.4.1 ToolExecutorAdapter — последовательное выполнение и durable progress
+
+**Файл:** src/local_agent/agents/tool_executor_adapter.py
+**Тесты:** test/test_tool_executor_adapter.py
+
+Назначение: преобразовать одобренный Plan в последовательные вызовы ToolExecutor и сохранять подтверждённый прогресс в StateManager.
+
+Публичные методы:
+
+- __init__(tool_executor, state_manager: StateManager | None = None) — StateManager включает durable persistence; без него сохраняется legacy in-memory режим.
+- set_plan_approval_context(task_id, approval_id, revision) — получает идентичность фактически одобренного snapshot от Orchestrator.
+- execute(task_id, plan) -> ExecutionResult — исполняет с первого незавершённого шага или восстанавливает сохранённый прогресс.
+- clear_progress(task_id) — удаляет runtime-кэш, не удаляя SQLite snapshot.
+
+Инварианты восстановления:
+
+- Канонический snapshot Plan защищён SHA-256; несоответствие hash или структуры шагов диагностируется до вызова инструмента.
+- Статусы шага: NOT_STARTED, IN_PROGRESS, WAITING_FOR_APPROVAL, COMPLETED и FAILED.
+- IN_PROGRESS записывается до передачи действия ToolExecutor. Неопределённый IN_PROGRESS не повторяется автоматически.
+- Результат и COMPLETED записываются до запуска следующего шага.
+- WAITING_FOR_APPROVAL сохраняет pending approval ID; решение по действию остаётся в ApprovalManager.
+- Для новой revision повторно используются только совпадающие подряд завершённые шаги по action и parameters. При изменении любого шага последующие зависимые результаты не переиспользуются.
+- Изменение snapshot в пределах того же approval ID/revision запрещено; suspended или indeterminate выполнение нельзя заменить новой ревизией.
+- Adapter не принимает решений Reviewer/Verification и не запускает инструменты при startup recovery.
 
 ### 3.5 RecoveryManager — проверка и восстановление после перезапуска
 
@@ -275,15 +303,17 @@
 2. WAITING_FOR_APPROVAL с одним или несколькими PENDING-запросами включается в waiting_for_approval_task_ids; отсутствие PENDING-запросов — RecoveryError.
 3. Наличие PENDING approval у любого статуса, кроме WAITING_FOR_APPROVAL, — RecoveryError.
 4. CREATED без PENDING approval включается в unresolved_tasks; статус не меняется.
-5. Для RUNNING получает связанные Execution из ExecutionRecorder. Отсутствие Execution приводит к unresolved-диагностике без изменения статуса.
-6. Проверяет историю событий каждого Execution: ровно одно начальное событие, допустимые типы событий, согласованность терминального события со статусом. RecoveryError дополняется task_id проблемной задачи.
-7. Последний успешный Execution позволяет перевести задачу в SUCCEEDED; её task_id включается в recovered_task_ids.
-8. Последний FAILED или RUNNING Execution приводит к unresolved-диагностике; статус задачи не меняется.
-9. Остальные терминальные статусы не меняются, если у задачи нет противоречивых pending approvals.
+5. Для RUNNING сначала проверяет наличие durable execution_progress. Если snapshot существует, RecoveryManager проверяет согласованность его общего статуса с TaskStatus и pending approvals, после чего оставляет задачу RUNNING и включает её в unresolved_tasks с диагностикой. Даже COMPLETED snapshot плана не доказывает завершение Verification/Reviewer lifecycle.
+6. Только для RUNNING-задач без durable execution_progress получает связанные Execution из ExecutionRecorder. Отсутствие Execution приводит к unresolved-диагностике без изменения статуса.
+7. Проверяет историю событий каждого Execution: ровно одно начальное событие, допустимые типы событий, согласованность терминального события со статусом. RecoveryError дополняется task_id проблемной задачи.
+8. Последний успешный Execution без durable plan progress позволяет перевести задачу в SUCCEEDED; её task_id включается в recovered_task_ids. Этот legacy-путь не применяется к задачам, выполняемым через durable ToolExecutorAdapter.
+9. Последний FAILED или RUNNING Execution приводит к unresolved-диагностике; статус задачи не меняется.
+10. Остальные терминальные статусы не меняются, если у задачи нет противоречивых pending approvals.
 
 Ограничения:
 
 - recover не запускает повторное выполнение и не возобновляет незавершённый код или внешний инструмент.
+- Для durable plan progress восстановление выполняется только при последующем явном вызове Orchestrator с исходным одобренным plan approval; Adapter продолжает с сохранённой безопасной границы. Неопределённый IN_PROGRESS блокируется Adapter и требует отдельного решения.
 - Неопределённые CREATED/RUNNING задачи не переводятся автоматически в терминальные статусы.
 - Повторный вызов не дублирует переходы, approvals или события; уже терминальные задачи не включаются повторно в recovered_task_ids.
 - RecoveryManager вызывается приложением при запуске до UserInterface.run(); сам Orchestrator им не управляет.
