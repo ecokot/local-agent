@@ -231,7 +231,7 @@
 - Пользователь через ApprovalManager решает, можно ли выполнять план.
 - Executor возвращает ExecutionResult.
 - Reviewer возвращает ReviewResult.
-- Orchestrator принимает решение о конечном статусе задачи на основании результата исполнения и ревью. SUCCEEDED устанавливается только при result.success == True и review.approved == True; неуспешный ExecutionResult всегда приводит к FAILED.
+- Orchestrator принимает решение о конечном статусе задачи на основании результата исполнения, объективного VerificationReport и Reviewer. SUCCEEDED устанавливается только при успешном исполнении, прохождении всех обязательных verification criteria и review.approved == True; Reviewer не может переопределить VerificationReport.
 
 Ограничения:
 
@@ -303,15 +303,17 @@
 2. WAITING_FOR_APPROVAL с одним или несколькими PENDING-запросами включается в waiting_for_approval_task_ids; отсутствие PENDING-запросов — RecoveryError.
 3. Наличие PENDING approval у любого статуса, кроме WAITING_FOR_APPROVAL, — RecoveryError.
 4. CREATED без PENDING approval включается в unresolved_tasks; статус не меняется.
-5. Для RUNNING получает связанные Execution из ExecutionRecorder. Отсутствие Execution приводит к unresolved-диагностике без изменения статуса.
-6. Проверяет историю событий каждого Execution: ровно одно начальное событие, допустимые типы событий, согласованность терминального события со статусом. RecoveryError дополняется task_id проблемной задачи.
-7. Последний успешный Execution позволяет перевести задачу в SUCCEEDED; её task_id включается в recovered_task_ids.
-8. Последний FAILED или RUNNING Execution приводит к unresolved-диагностике; статус задачи не меняется.
-9. Остальные терминальные статусы не меняются, если у задачи нет противоречивых pending approvals.
+5. Для RUNNING сначала проверяет наличие durable execution_progress. Если snapshot существует, RecoveryManager проверяет согласованность его общего статуса с TaskStatus и pending approvals, после чего оставляет задачу RUNNING и включает её в unresolved_tasks с диагностикой. Даже COMPLETED snapshot плана не доказывает завершение Verification/Reviewer lifecycle.
+6. Только для RUNNING-задач без durable execution_progress получает связанные Execution из ExecutionRecorder. Отсутствие Execution приводит к unresolved-диагностике без изменения статуса.
+7. Проверяет историю событий каждого Execution: ровно одно начальное событие, допустимые типы событий, согласованность терминального события со статусом. RecoveryError дополняется task_id проблемной задачи.
+8. Последний успешный Execution без durable plan progress позволяет перевести задачу в SUCCEEDED; её task_id включается в recovered_task_ids. Этот legacy-путь не применяется к задачам, выполняемым через durable ToolExecutorAdapter.
+9. Последний FAILED или RUNNING Execution приводит к unresolved-диагностике; статус задачи не меняется.
+10. Остальные терминальные статусы не меняются, если у задачи нет противоречивых pending approvals.
 
 Ограничения:
 
 - recover не запускает повторное выполнение и не возобновляет незавершённый код или внешний инструмент.
+- Для durable plan progress восстановление выполняется только при последующем явном вызове Orchestrator с исходным одобренным plan approval; Adapter продолжает с сохранённой безопасной границы. Неопределённый IN_PROGRESS блокируется Adapter и требует отдельного решения.
 - Неопределённые CREATED/RUNNING задачи не переводятся автоматически в терминальные статусы.
 - Повторный вызов не дублирует переходы, approvals или события; уже терминальные задачи не включаются повторно в recovered_task_ids.
 - RecoveryManager вызывается приложением при запуске до UserInterface.run(); сам Orchestrator им не управляет.
