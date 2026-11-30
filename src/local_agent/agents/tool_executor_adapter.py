@@ -240,13 +240,14 @@ class ToolExecutorAdapter:
         self._validate_persisted_state(row, stored_plan, states)
 
         if row["approval_id"] == approval_id and row["revision"] == revision:
-            if stored_plan != plan:
+            if stored_plan == plan:
+                progress = self._progress_from_record(stored_plan, row, states)
+                self._progress[task_id] = progress
+                return progress
+            if approval_id is not None:
                 raise ValueError(
                     "approved plan identity was reused with different content"
                 )
-            progress = self._progress_from_record(stored_plan, row, states)
-            self._progress[task_id] = progress
-            return progress
 
         if row["status"] in {"WAITING_FOR_APPROVAL", "IN_PROGRESS"}:
             raise ValueError(
@@ -367,6 +368,8 @@ class ToolExecutorAdapter:
             if index < next_step and state.get("status") != "COMPLETED":
                 raise ValueError("completed prefix is inconsistent")
         if row["status"] == "WAITING_FOR_APPROVAL":
+            if next_step >= len(plan.steps):
+                raise ValueError("waiting step is outside the plan")
             if not row["pending_approval_id"]:
                 raise ValueError("pending approval ID is missing")
             if states[next_step].get("status") != "WAITING_FOR_APPROVAL":
@@ -374,6 +377,8 @@ class ToolExecutorAdapter:
         elif row["pending_approval_id"] is not None:
             raise ValueError("unexpected pending approval ID")
         if row["status"] == "IN_PROGRESS":
+            if next_step >= len(plan.steps):
+                raise ValueError("in-progress step is outside the plan")
             if states[next_step].get("status") != "IN_PROGRESS":
                 raise ValueError("in-progress step state is inconsistent")
         if row["status"] == "COMPLETED" and next_step != len(plan.steps):
