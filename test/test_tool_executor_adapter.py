@@ -780,3 +780,100 @@ def test_in_progress_step_is_not_replayed_after_adapter_recreation(tmp_path):
         assert tools["list_directory"].calls == []
     finally:
         close_environment(environment)
+
+
+
+def test_waiting_approval_survives_adapter_recreation(tmp_path):
+    environment = build_environment(tmp_path)
+    state, approvals, recorder, tools, adapter, task_id = environment
+
+    try:
+        plan = Plan(
+            summary="Inspect then create",
+            verification_criteria=[
+                {
+                    "id": "tests",
+                    "type": "pytest",
+                    "description": "Run the project test suite",
+                    "parameters": {},
+                }
+            ],
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                },
+                {
+                    "description": "Create result",
+                    "action": "create_file",
+                    "parameters": {"path": "result.txt", "content": "ok"},
+                },
+            ],
+        )
+
+        waiting = adapter.execute(task_id, plan)
+        assert waiting.waiting_for_approval is True
+        assert waiting.pending_approval_id is not None
+        assert len(tools["list_directory"].calls) == 1
+        assert tools["create_file"].calls == []
+
+        adapter.clear_progress(task_id)
+        restored_adapter = ToolExecutorAdapter(
+            adapter._tool_executor,
+            state_manager=state,
+        )
+        approvals.approve(waiting.pending_approval_id)
+        completed = restored_adapter.execute(task_id, plan)
+
+        assert completed.success is True
+        assert len(completed.step_results) == 2
+        assert len(tools["list_directory"].calls) == 1
+        assert len(tools["create_file"].calls) == 1
+        assert recorder.get_executions_for_task(task_id)
+        assert state.get_execution_progress(task_id)["status"] == "COMPLETED"
+    finally:
+        close_environment(environment)
+
+
+def test_corrupt_plan_snapshot_is_rejected_before_tool_execution(tmp_path):
+    environment = build_environment(tmp_path)
+    state, _, _, tools, adapter, task_id = environment
+
+    try:
+        plan = Plan(
+            summary="One read-only step",
+            verification_criteria=[
+                {
+                    "id": "tests",
+                    "type": "pytest",
+                    "description": "Run the project test suite",
+                    "parameters": {},
+                }
+            ],
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                }
+            ],
+        )
+        adapter._load_or_create_progress(task_id, plan, None, 0)
+        state.connection.execute(
+            "UPDATE execution_progress SET plan_hash = ? WHERE task_id = ?",
+            ("corrupt-hash", task_id),
+        )
+        state.connection.commit()
+
+        restored_adapter = ToolExecutorAdapter(
+            adapter._tool_executor,
+            state_manager=state,
+        )
+        result = restored_adapter.execute(task_id, plan)
+
+        assert result.success is False
+        assert "hash mismatch" in result.errors[0]
+        assert tools["list_directory"].calls == []
+    finally:
+        close_environment(environment)
