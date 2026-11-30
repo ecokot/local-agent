@@ -1,7 +1,7 @@
-ЭТАП: 10.A принят; 10.B следующий
-КОММИТ: 574ced5
-ДАТА: 2026-11-27
-ИСТОЧНИК: GitHub tracked-file inventory after merge PR #30 (workflow removed)
+ЭТАП: 10.B принят и объединён в main; 10.C следующий
+КОММИТ: 4fbd895
+ДАТА: 2026-11-30
+ИСТОЧНИК: GitHub tracked-file inventory after merge PR #33
 
 СТРУКТУРА ПРОЕКТА
 local-agent
