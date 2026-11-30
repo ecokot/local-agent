@@ -478,10 +478,6 @@ class ToolExecutorAdapter:
             raise ValueError(
                 f"completed step {step_index} result has an invalid execution_id"
             )
-        if not isinstance(result["result"], dict):
-            raise ValueError(
-                f"completed step {step_index} has an invalid tool result payload"
-            )
 
     @staticmethod
     def _not_started_state(step: PlanStep) -> dict[str, Any]:
