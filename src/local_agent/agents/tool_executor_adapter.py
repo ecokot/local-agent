@@ -89,6 +89,12 @@ class ToolExecutorAdapter:
                 output=f"Successfully executed {len(progress.step_results)} steps",
                 step_results=deepcopy(progress.step_results),
             )
+        if record["status"] == "FAILED":
+            return ExecutionResult(
+                success=False,
+                errors=["Persisted execution is marked FAILED and cannot resume."],
+                step_results=deepcopy(progress.step_results),
+            )
         if record["status"] == "IN_PROGRESS":
             return ExecutionResult(
                 success=False,
@@ -356,8 +362,18 @@ class ToolExecutorAdapter:
     ) -> None:
         if not isinstance(states, list) or len(states) != len(plan.steps):
             raise ValueError("step state count does not match plan")
+        if row["status"] not in {
+            "RUNNING", "WAITING_FOR_APPROVAL", "IN_PROGRESS",
+            "COMPLETED", "FAILED",
+        }:
+            raise ValueError("unknown persisted execution status")
         next_step = row["next_step"]
-        if next_step > len(plan.steps):
+        if (
+            not isinstance(next_step, int)
+            or isinstance(next_step, bool)
+            or next_step < 0
+            or next_step > len(plan.steps)
+        ):
             raise ValueError("next step is outside the plan")
         for index, state in enumerate(states):
             if not isinstance(state, dict):
@@ -384,6 +400,10 @@ class ToolExecutorAdapter:
                 raise ValueError("in-progress step state is inconsistent")
         if row["status"] == "COMPLETED" and next_step != len(plan.steps):
             raise ValueError("completed plan has unfinished steps")
+        if row["status"] == "RUNNING" and next_step == len(plan.steps):
+            raise ValueError("running plan has no unfinished step")
+        if row["status"] == "FAILED" and row["pending_approval_id"] is not None:
+            raise ValueError("failed execution has a pending approval ID")
 
     @staticmethod
     def _not_started_state(step: PlanStep) -> dict[str, Any]:
