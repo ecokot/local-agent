@@ -132,7 +132,22 @@ class RecoveryManager:
                 self.approval_manager.get_pending_approvals(task_id)
             )
 
+            progress = self.state_manager.get_execution_progress(task_id)
+
             if task.status == TaskStatus.WAITING_FOR_APPROVAL:
+                if progress is not None:
+                    if progress["status"] != "WAITING_FOR_APPROVAL":
+                        raise RecoveryError(
+                            f"Task {task_id} is WAITING_FOR_APPROVAL but its "
+                            "durable execution progress is not waiting"
+                        )
+                    if progress["pending_approval_id"] not in {
+                        approval.approval_id for approval in pending_approvals
+                    }:
+                        raise RecoveryError(
+                            f"Task {task_id} durable pending approval does "
+                            "not match ApprovalManager"
+                        )
                 if not pending_approvals:
                     raise RecoveryError(
                         f"Task {task_id} is WAITING_FOR_APPROVAL "
@@ -163,6 +178,34 @@ class RecoveryManager:
                 continue
 
             if task.status != TaskStatus.RUNNING:
+                continue
+
+            if progress is not None:
+                if progress["status"] == "WAITING_FOR_APPROVAL":
+                    raise RecoveryError(
+                        f"Task {task_id} has waiting execution progress "
+                        "without WAITING_FOR_APPROVAL task status"
+                    )
+                if progress["status"] not in {
+                    "RUNNING", "IN_PROGRESS", "COMPLETED", "FAILED",
+                }:
+                    raise RecoveryError(
+                        f"Task {task_id} has unknown durable execution "
+                        f"status: {progress['status']}"
+                    )
+                unresolved_tasks.append(
+                    UnresolvedTask(
+                        task_id=task_id,
+                        status=task.status,
+                        reason=(
+                            "Durable plan progress is "
+                            f"{progress['status']}; task verification/review "
+                            "may still be incomplete. Continue explicitly "
+                            "through Orchestrator; startup recovery does "
+                            "not execute tools."
+                        ),
+                    )
+                )
                 continue
 
             try:
