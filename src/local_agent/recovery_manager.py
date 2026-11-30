@@ -202,7 +202,8 @@ class RecoveryManager:
                             "but its action approval is not approved"
                         )
                 if progress["status"] not in {
-                    "RUNNING", "IN_PROGRESS", "COMPLETED", "FAILED",
+                    "RUNNING", "WAITING_FOR_APPROVAL", "IN_PROGRESS",
+                    "COMPLETED", "FAILED",
                 }:
                     raise RecoveryError(
                         f"Task {task_id} has unknown durable execution "
