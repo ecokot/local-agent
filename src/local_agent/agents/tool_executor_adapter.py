@@ -380,8 +380,12 @@ class ToolExecutorAdapter:
                 raise ValueError("step state must be an object")
             expected_signature = list(cls._step_signature(plan.steps[index]))
             if state.get("signature") != expected_signature:
-                if state.get("status") != "NOT_STARTED":
-                    raise ValueError("step signature does not match plan")
+                raise ValueError("step signature does not match plan")
+            if state.get("status") not in {
+                "NOT_STARTED", "IN_PROGRESS", "WAITING_FOR_APPROVAL",
+                "COMPLETED", "FAILED",
+            }:
+                raise ValueError("unknown persisted step status")
             if index < next_step and state.get("status") != "COMPLETED":
                 raise ValueError("completed prefix is inconsistent")
         if row["status"] == "WAITING_FOR_APPROVAL":
@@ -400,8 +404,11 @@ class ToolExecutorAdapter:
                 raise ValueError("in-progress step state is inconsistent")
         if row["status"] == "COMPLETED" and next_step != len(plan.steps):
             raise ValueError("completed plan has unfinished steps")
-        if row["status"] == "RUNNING" and next_step == len(plan.steps):
-            raise ValueError("running plan has no unfinished step")
+        if row["status"] == "RUNNING":
+            if next_step == len(plan.steps):
+                raise ValueError("running plan has no unfinished step")
+            if states[next_step].get("status") != "NOT_STARTED":
+                raise ValueError("next running step is not marked NOT_STARTED")
         if row["status"] == "FAILED" and row["pending_approval_id"] is not None:
             raise ValueError("failed execution has a pending approval ID")
 
