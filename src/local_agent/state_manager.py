@@ -87,6 +87,23 @@ class StateManager:
             )
             """
         )
+
+        self.connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS execution_progress (
+                task_id TEXT PRIMARY KEY REFERENCES tasks(task_id),
+                approval_id TEXT,
+                revision INTEGER NOT NULL CHECK (revision >= 0),
+                plan_json TEXT NOT NULL,
+                plan_hash TEXT NOT NULL,
+                next_step INTEGER NOT NULL CHECK (next_step >= 0),
+                steps_json TEXT NOT NULL,
+                status TEXT NOT NULL,
+                pending_approval_id TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
         self.connection.commit()
 
     def create_task(self, description: str) -> str:
@@ -263,6 +280,71 @@ class StateManager:
             }
             for row in rows
         ]
+
+
+    def save_execution_progress(
+            self,
+            task_id: str,
+            record: dict[str, Any],
+    ) -> None:
+        """Atomically persist the durable execution snapshot for one task."""
+        required = {
+            "approval_id", "revision", "plan_json", "plan_hash",
+            "next_step", "steps_json", "status", "pending_approval_id",
+        }
+        if set(record) != required:
+            raise ValueError("Invalid execution progress record fields")
+        if (
+            not isinstance(record["revision"], int)
+            or isinstance(record["revision"], bool)
+            or record["revision"] < 0
+            or not isinstance(record["next_step"], int)
+            or isinstance(record["next_step"], bool)
+            or record["next_step"] < 0
+        ):
+            raise ValueError("Invalid execution progress counters")
+        self.get_task(task_id)
+        values = (
+            record["approval_id"], record["revision"], record["plan_json"],
+            record["plan_hash"], record["next_step"], record["steps_json"],
+            record["status"], record["pending_approval_id"],
+            datetime.now(UTC).isoformat(), task_id,
+        )
+        self.connection.execute(
+            """
+            INSERT INTO execution_progress (
+                approval_id, revision, plan_json, plan_hash, next_step,
+                steps_json, status, pending_approval_id, updated_at, task_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(task_id) DO UPDATE SET
+                approval_id=excluded.approval_id,
+                revision=excluded.revision,
+                plan_json=excluded.plan_json,
+                plan_hash=excluded.plan_hash,
+                next_step=excluded.next_step,
+                steps_json=excluded.steps_json,
+                status=excluded.status,
+                pending_approval_id=excluded.pending_approval_id,
+                updated_at=excluded.updated_at
+            """,
+            values,
+        )
+        self.connection.commit()
+
+    def get_execution_progress(self, task_id: str) -> dict[str, Any] | None:
+        row = self.connection.execute(
+            "SELECT * FROM execution_progress WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return dict(row)
+
+    def get_all_execution_progress(self) -> list[dict[str, Any]]:
+        rows = self.connection.execute(
+            "SELECT * FROM execution_progress ORDER BY updated_at, task_id"
+        ).fetchall()
+        return [dict(row) for row in rows]
 
     def close(self) -> None:
         if self._owns_connection:
