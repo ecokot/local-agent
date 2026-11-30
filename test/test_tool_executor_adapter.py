@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from local_agent.agents.stubs import StubPlanner
 from local_agent.agents.tool_executor_adapter import ToolExecutorAdapter
 from local_agent.approval_manager import ApprovalManager
@@ -1106,3 +1108,73 @@ def test_orchestrator_resumes_approved_step_after_full_sqlite_restart(tmp_path):
         restarted_recorder.close()
         restarted_approvals.close()
         restarted_state.close()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("__whole__", None),
+        ("step_index", 99),
+        ("action", "write_file"),
+        ("parameters", {}),
+        ("execution_id", ""),
+        ("result", None),
+    ],
+)
+def test_corrupt_completed_step_result_is_rejected_without_success(
+    tmp_path,
+    field,
+    value,
+):
+    environment = build_environment(tmp_path)
+    state, _, _, tools, adapter, task_id = environment
+
+    try:
+        plan = Plan(
+            summary="Persist one completed step",
+            verification_criteria=[
+                {
+                    "id": "tests",
+                    "type": "pytest",
+                    "description": "Run the project test suite",
+                    "parameters": {},
+                }
+            ],
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                }
+            ],
+        )
+
+        first = adapter.execute(task_id, plan)
+        assert first.success is True
+        assert len(tools["list_directory"].calls) == 1
+
+        record = state.get_execution_progress(task_id)
+        step_states = json.loads(record["steps_json"])
+        if field == "__whole__":
+            step_states[0]["result"] = value
+        else:
+            step_states[0]["result"][field] = value
+        state.connection.execute(
+            "UPDATE execution_progress SET steps_json = ? WHERE task_id = ?",
+            (json.dumps(step_states), task_id),
+        )
+        state.connection.commit()
+
+        restored_adapter = ToolExecutorAdapter(
+            adapter._tool_executor,
+            state_manager=state,
+        )
+        restored = restored_adapter.execute(task_id, plan)
+
+        assert restored.success is False
+        assert restored.errors
+        assert "Persisted execution progress is invalid" in restored.errors[0]
+        assert "completed step 0" in restored.errors[0]
+        assert len(tools["list_directory"].calls) == 1
+    finally:
+        close_environment(environment)
