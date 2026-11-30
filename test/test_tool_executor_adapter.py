@@ -1060,9 +1060,14 @@ def test_orchestrator_resumes_approved_step_after_full_sqlite_restart(tmp_path):
     approvals.close()
     state.close()
 
-    restarted_state, restarted_approvals, restarted_recorder, restarted_tools, (
-        restarted_adapter
-    ), restarted_orchestrator = make_components()
+    (
+        restarted_state,
+        restarted_approvals,
+        restarted_recorder,
+        restarted_tools,
+        restarted_adapter,
+        restarted_orchestrator,
+    ) = make_components()
     try:
         from local_agent.recovery_manager import RecoveryManager
 
