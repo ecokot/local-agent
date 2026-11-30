@@ -4,7 +4,7 @@ from typing import ClassVar
 from local_agent.approval_manager import ApprovalManager
 from local_agent.execution.models import ExecutionEventType
 from local_agent.execution.recorder import ExecutionRecorder
-from local_agent.models import ExecutionStatus
+from local_agent.models import ApprovalStatus, ExecutionStatus
 from local_agent.state_manager import StateManager, TaskStatus
 
 
@@ -182,10 +182,25 @@ class RecoveryManager:
 
             if progress is not None:
                 if progress["status"] == "WAITING_FOR_APPROVAL":
-                    raise RecoveryError(
-                        f"Task {task_id} has waiting execution progress "
-                        "without WAITING_FOR_APPROVAL task status"
-                    )
+                    pending_id = progress["pending_approval_id"]
+                    try:
+                        pending_action = self.approval_manager.get_approval(
+                            pending_id
+                        )
+                    except (KeyError, ValueError) as exc:
+                        raise RecoveryError(
+                            f"Task {task_id} has invalid durable pending "
+                            f"approval ID: {pending_id}"
+                        ) from exc
+                    if (
+                        pending_action.task_id != task_id
+                        or pending_action.status != ApprovalStatus.APPROVED
+                        or pending_action.action_type == "PLAN_APPROVAL"
+                    ):
+                        raise RecoveryError(
+                            f"Task {task_id} has waiting execution progress "
+                            "but its action approval is not approved"
+                        )
                 if progress["status"] not in {
                     "RUNNING", "IN_PROGRESS", "COMPLETED", "FAILED",
                 }:
