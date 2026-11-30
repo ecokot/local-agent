@@ -8,6 +8,7 @@ from local_agent.execution.models import ToolExecutionStatus
 from local_agent.execution.tool_executor import ToolExecutor
 from local_agent.models.agent import ExecutionResult
 from local_agent.models.plan import Plan, PlanStep
+from local_agent.state_manager import StateManager
 
 
 @dataclass
@@ -34,7 +35,7 @@ class ToolExecutorAdapter:
     def __init__(
             self,
             tool_executor: ToolExecutor,
-            state_manager: Any | None = None,
+            state_manager: StateManager | None = None,
     ) -> None:
         self._tool_executor = tool_executor
         self._state_manager = state_manager
