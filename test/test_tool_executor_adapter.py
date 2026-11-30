@@ -877,3 +877,83 @@ def test_corrupt_plan_snapshot_is_rejected_before_tool_execution(tmp_path):
         assert tools["list_directory"].calls == []
     finally:
         close_environment(environment)
+
+
+
+def test_completed_plan_progress_survives_sqlite_connection_restart(tmp_path):
+    environment = build_environment(tmp_path)
+    state, _, _, tools, adapter, task_id = environment
+    database = tmp_path / "agent.db"
+    trace_directory = tmp_path / "traces"
+    plan = Plan(
+        summary="Completed plan",
+        verification_criteria=[
+            {
+                "id": "tests",
+                "type": "pytest",
+                "description": "Run the project test suite",
+                "parameters": {},
+            }
+        ],
+        steps=[
+            {
+                "description": "List root",
+                "action": "list_directory",
+                "parameters": {"path": ".", "max_entries": 5},
+            }
+        ],
+    )
+
+    first = adapter.execute(task_id, plan)
+    assert first.success is True
+    assert len(tools["list_directory"].calls) == 1
+    close_environment(environment)
+
+    restarted_state = StateManager(database)
+    restarted_approvals = ApprovalManager(
+        connection=restarted_state.connection,
+        state_manager=restarted_state,
+    )
+    restarted_recorder = ExecutionRecorder(database, trace_directory)
+    restarted_tools = {
+        name: FakeTool(name)
+        for name in (
+            "list_directory",
+            "read_file",
+            "create_file",
+            "write_file",
+            "get_diff",
+            "run_command",
+            "run_tests",
+        )
+    }
+    restarted_tools["git"] = FakeGitTool()
+    restarted_tool_executor = ToolExecutor(
+        approval_manager=restarted_approvals,
+        execution_recorder=restarted_recorder,
+        **{
+            name: tool
+            for name, tool in restarted_tools.items()
+            if name != "git"
+        },
+        git_tool=restarted_tools["git"],
+    )
+    restarted_adapter = ToolExecutorAdapter(
+        restarted_tool_executor,
+        state_manager=restarted_state,
+    )
+
+    try:
+        restored = restarted_adapter.execute(task_id, plan)
+
+        assert restored.success is True
+        assert restored.step_results == first.step_results
+        assert all(not tool.calls for tool in restarted_tools.values())
+        assert (
+            restarted_state.get_execution_progress(task_id)["status"]
+            == "COMPLETED"
+        )
+    finally:
+        restarted_recorder.close()
+        restarted_approvals.close()
+        restarted_state.close()
