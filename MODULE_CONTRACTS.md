@@ -63,8 +63,8 @@
 5. ToolExecutorAdapter последовательно передаёт каждый шаг в ToolExecutor: имя действия и параметры.
 6. ToolExecutor проверяет инструмент и параметры, при необходимости создаёт запрос подтверждения отдельного действия через ApprovalManager, а после одобрения запускает инструмент.
 7. ToolExecutor использует ExecutionRecorder для записи каждого фактического вызова инструмента.
-8. ToolExecutorAdapter собирает результаты шагов и возвращает ExecutionResult. Если требуется подтверждение, он возвращает состояние ожидания и сохраняет текущий прогресс в памяти процесса.
-9. После одобрения отдельного действия Orchestrator повторно вызывает Executor с тем же task_id и Plan; Adapter продолжает с ожидающего шага, не повторяя уже завершённые.
+8. ToolExecutorAdapter собирает результаты шагов и возвращает ExecutionResult. При persistent-режиме (StateManager передан в конструктор) он сохраняет прогресс и typed tool results в SQLite; runtime-кэш остаётся только ускоряющей копией.
+9. После одобрения отдельного действия Orchestrator повторно вызывает Executor с тем же task_id и Plan; Adapter продолжает с ожидающего шага. После перезапуска доказанно завершённый вызов восстанавливается по invocation identity из SQLite без повторного запуска; при отсутствии доказательства dispatch блокируется.
 10. Только после полного успешного выполнения Orchestrator передаёт Reviewer исходный Plan и фактический ExecutionResult со step_results.
 11. Orchestrator завершает задачу как SUCCEEDED или FAILED на основании результата Reviewer и исполнения.
 
@@ -77,7 +77,7 @@
 - ExecutionRecorder встроен в ToolExecutor, а не вызывается Orchestrator напрямую.
 - RecoveryManager вызывается из startup-функции main() до создания и запуска UserInterface; сам Orchestrator не управляет восстановлением.
 - StubPlanner, StubExecutor и StubReviewer остаются тестовыми заглушками. StubExecutor — не единственный вариант Executor: ToolExecutorAdapter является реализацией контракта Executor для выполнения плана через инструменты.
-- Прогресс ToolExecutorAdapter хранится только в памяти процесса. Восстановление позиции и продолжение плана после перезапуска не реализованы. Approval отдельного Git-действия и stage receipt сохраняются в SQLite; повторный вызов ToolExecutor с тем же task_id/action/parameters может возобновить действие после перезапуска.
+- При persistent-режиме ToolExecutorAdapter сохраняет snapshot плана, статусы шагов, invocation identity и результаты в SQLite; in-memory режим без StateManager остаётся legacy-вариантом. Startup RecoveryManager не запускает инструменты. После явного повторного входа через Orchestrator Adapter может восстановить завершённый шаг только при наличии доказанного SUCCEEDED invocation с валидным typed result; DISPATCHING/UNCERTAIN/повреждённые записи блокируют replay.
 
 ## 3. Инвентаризация модулей
 
