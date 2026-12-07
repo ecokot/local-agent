@@ -1181,3 +1181,67 @@ def test_corrupt_completed_step_result_is_rejected_without_success(
         assert len(tools["list_directory"].calls) == 1
     finally:
         close_environment(environment)
+
+
+def test_in_progress_step_recovers_from_durable_tool_result_without_replay(
+    tmp_path,
+):
+    environment = build_environment(tmp_path)
+    state, _, _, tools, adapter, task_id = environment
+
+    try:
+        plan = Plan(
+            summary="Recover completed invocation",
+            verification_criteria=[
+                {
+                    "id": "tests",
+                    "type": "pytest",
+                    "description": "Run the project test suite",
+                    "parameters": {},
+                }
+            ],
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                }
+            ],
+        )
+        adapter._load_or_create_progress(task_id, plan, None, 0)
+        invocation_id = adapter._invocation_identity(task_id, None, 0, 0)
+        states = json.loads(
+            state.get_execution_progress(task_id)["steps_json"]
+        )
+        states[0] = {
+            "status": "IN_PROGRESS",
+            "signature": list(adapter._step_signature(plan.steps[0])),
+            "invocation_id": invocation_id,
+            "result": None,
+        }
+        adapter._save_progress(
+            task_id, adapter._progress[task_id], None, 0,
+            "IN_PROGRESS", None, states,
+        )
+
+        # Simulate the tool returning and SQLite committing its result, while
+        # the adapter has not yet persisted the completed step.
+        dispatched = adapter._tool_executor.execute(
+            task_id, "list_directory", plan.steps[0].parameters,
+            invocation_id=invocation_id,
+        )
+        assert dispatched.status == ToolExecutionStatus.SUCCEEDED
+        assert len(tools["list_directory"].calls) == 1
+
+        restored_adapter = ToolExecutorAdapter(
+            adapter._tool_executor,
+            state_manager=state,
+        )
+        recovered = restored_adapter.execute(task_id, plan)
+
+        assert recovered.success is True
+        assert recovered.step_results[0]["invocation_id"] == invocation_id
+        assert len(tools["list_directory"].calls) == 1
+        assert state.get_execution_progress(task_id)["status"] == "COMPLETED"
+    finally:
+        close_environment(environment)
