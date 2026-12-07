@@ -777,3 +777,81 @@ def test_git_parameter_validation_failure_is_recorded(
         "EXECUTION_STARTED",
         "EXECUTION_FAILED",
     ]
+
+
+def test_durable_invocation_replay_returns_original_result_without_dispatch(
+    executor_environment,
+    execution_recorder,
+):
+    executor, _, task_id, tools = executor_environment
+    invocation_id = "stable-invocation-001"
+
+    first = executor.execute(
+        task_id, "list_directory", {}, invocation_id=invocation_id
+    )
+    replay = executor.execute(
+        task_id, "list_directory", {}, invocation_id=invocation_id,
+        replay_only=True,
+    )
+
+    assert first.status == ToolExecutionStatus.SUCCEEDED
+    assert replay.status == ToolExecutionStatus.SUCCEEDED
+    assert replay.execution_id == first.execution_id
+    assert replay.result == first.result
+    assert len(tools["list_directory"].calls) == 1
+    assert len(execution_recorder.get_executions_for_task(task_id)) == 1
+
+
+def test_durable_invocation_rejects_changed_parameters(executor_environment):
+    executor, _, task_id, tools = executor_environment
+    invocation_id = "stable-invocation-002"
+
+    first = executor.execute(
+        task_id, "list_directory", {"path": "one"}, invocation_id=invocation_id
+    )
+    changed = executor.execute(
+        task_id, "list_directory", {"path": "two"}, invocation_id=invocation_id
+    )
+
+    assert first.status == ToolExecutionStatus.SUCCEEDED
+    assert changed.status == ToolExecutionStatus.FAILED
+    assert "different action or parameters" in changed.error
+    assert len(tools["list_directory"].calls) == 1
+
+
+def test_replay_only_never_dispatches_missing_invocation(executor_environment):
+    executor, _, task_id, tools = executor_environment
+
+    replay = executor.execute(
+        task_id, "list_directory", {}, invocation_id="missing-invocation",
+        replay_only=True,
+    )
+
+    assert replay.status == ToolExecutionStatus.FAILED
+    assert "cannot be proven" in replay.error.lower()
+    assert not tools["list_directory"].calls
+
+
+def test_durable_approved_invocation_replay_checks_original_approval(
+    executor_environment,
+):
+    executor, approval_manager, task_id, tools = executor_environment
+    parameters = {"path": "durable.txt", "content": "durable"}
+    invocation_id = "stable-invocation-003"
+
+    pending = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    approval_manager.approve(pending.approval_id)
+    first = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    replay = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id,
+        replay_only=True,
+    )
+
+    assert first.status == ToolExecutionStatus.SUCCEEDED
+    assert replay.status == ToolExecutionStatus.SUCCEEDED
+    assert replay.execution_id == first.execution_id
+    assert len(tools["create_file"].calls) == 1
