@@ -1,3 +1,4 @@
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -701,22 +702,56 @@ class ToolExecutor:
                 definition.requires_approval
                 or action_type is not None
                 or fingerprint is not None
+                or invocation.get("approval_parameters_json") is not None
+                or invocation.get("git_snapshot_json") is not None
             ):
                 raise ExecutionRecorderError(
                     "Invocation approval provenance is missing or incomplete"
                 )
             return
+        if not definition.requires_approval:
+            raise ExecutionRecorderError(
+                "Invocation approval provenance exists for an action that does not require approval"
+            )
         if not isinstance(approval_id, str) or not approval_id:
             raise ExecutionRecorderError("Invocation approval ID is invalid")
+        if action_type != definition.action_type:
+            raise ExecutionRecorderError(
+                "Invocation approval action type does not match the executed action"
+            )
+
+        try:
+            invocation_parameters = json.loads(invocation["parameters_json"])
+            approval_parameters = json.loads(
+                invocation["approval_parameters_json"]
+            )
+            git_snapshot = (
+                json.loads(invocation["git_snapshot_json"])
+                if invocation.get("git_snapshot_json") is not None
+                else None
+            )
+        except (TypeError, ValueError) as error:
+            raise ExecutionRecorderError(
+                "Invocation approval provenance contains invalid persisted JSON"
+            ) from error
+
+        if not isinstance(invocation_parameters, dict) or not isinstance(
+            approval_parameters, dict
+        ):
+            raise ExecutionRecorderError(
+                "Invocation approval provenance has an invalid parameter shape"
+            )
+
         approval = self._approval_manager.get_approval(approval_id)
         if (
             approval.task_id != task_id
-            or approval.action_type != action_type
+            or approval.action_type != definition.action_type
             or approval.status != ApprovalStatus.APPROVED
         ):
             raise ExecutionRecorderError(
                 "Original invocation approval is missing, changed, or not approved"
             )
+
         _, actual_fingerprint = self._approval_manager._serialize_parameters(
             approval.parameters
         )
@@ -724,6 +759,56 @@ class ToolExecutor:
             raise ExecutionRecorderError(
                 "Original invocation approval fingerprint does not match"
             )
+        if approval.parameters != approval_parameters:
+            raise ExecutionRecorderError(
+                "Stored approval parameters do not match the referenced approval"
+            )
+
+        if invocation["action"] in {
+            "git_create_and_switch_branch", "git_stage", "git_commit"
+        }:
+            if set(approval_parameters) != {
+                "operation", "parameters", "snapshot", "previous_stage_receipt"
+            }:
+                raise ExecutionRecorderError(
+                    "Git approval provenance has an invalid parameter shape"
+                )
+            if approval_parameters["operation"] != invocation["action"]:
+                raise ExecutionRecorderError(
+                    "Git approval operation does not match the invocation action"
+                )
+            if not isinstance(approval_parameters["parameters"], dict):
+                raise ExecutionRecorderError(
+                    "Git approval parameters are invalid"
+                )
+            try:
+                normalized_parameters = self._git_tool._normalize_mutation_parameters(
+                    invocation["action"], invocation_parameters
+                )
+            except (ValueError, TypeError, RuntimeError, OSError) as error:
+                raise ExecutionRecorderError(
+                    f"Git invocation parameters cannot be validated: {error}"
+                ) from error
+            if approval_parameters["parameters"] != normalized_parameters:
+                raise ExecutionRecorderError(
+                    "Git approved parameters do not match the invocation parameters"
+                )
+            if (
+                not isinstance(git_snapshot, dict)
+                or approval_parameters["snapshot"] != git_snapshot
+            ):
+                raise ExecutionRecorderError(
+                    "Git approved snapshot does not match the actual dispatch snapshot"
+                )
+        else:
+            if approval_parameters != invocation_parameters:
+                raise ExecutionRecorderError(
+                    "Approved parameters do not match the invocation parameters"
+                )
+            if git_snapshot is not None:
+                raise ExecutionRecorderError(
+                    "Non-Git invocation contains an unexpected Git dispatch snapshot"
+                )
 
     @staticmethod
     def _validate_parameters(
