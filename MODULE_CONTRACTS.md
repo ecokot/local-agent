@@ -267,10 +267,12 @@
 
 - Канонический snapshot Plan защищён SHA-256; несоответствие hash или структуры шагов диагностируется до вызова инструмента.
 - Статусы шага: NOT_STARTED, IN_PROGRESS, WAITING_FOR_APPROVAL, COMPLETED и FAILED.
-- IN_PROGRESS записывается до передачи действия ToolExecutor. Неопределённый IN_PROGRESS не повторяется автоматически.
+- IN_PROGRESS записывается до передачи действия ToolExecutor и содержит стабильный invocation_id шага.
+- Если после перезапуска у invocation_id есть durable результат со статусом SUCCEEDED, Adapter восстанавливает шаг из исходного результата и execution_id без повторного вызова инструмента. Если запись отсутствует, находится в DISPATCHING/UNCERTAIN или результат повреждён, автоматический повтор блокируется.
+- Идентичность завершённого шага сохраняется при переиспользовании совпадающего префикса новой revision; изменённые шаги получают отдельные invocation_id.
 - Результат и COMPLETED записываются до запуска следующего шага.
 - WAITING_FOR_APPROVAL сохраняет pending approval ID; решение по действию остаётся в ApprovalManager.
-- Для новой revision повторно используются только совпадающие подряд завершённые шаги по action и parameters. При изменении любого шага последующие зависимые результаты не переиспользуются.
+- Для новой revision повторно используются только совпадающие подряд завершённые шаги по action и parameters. При изменении любого шага последующие зависимые результаты не переиспользуются; invocation_id переиспользованного префикса остаются прежними.
 - Изменение snapshot в пределах того же approval ID/revision запрещено; suspended или indeterminate выполнение нельзя заменить новой ревизией.
 - Adapter не принимает решений Reviewer/Verification и не запускает инструменты при startup recovery.
 
@@ -335,6 +337,12 @@
 Публичные методы:
 
 - start_execution(task_id: str) -> str — создаёт Execution в RUNNING и начальное событие; возвращает execution_id.
+- get_invocation(task_id, invocation_id, action, parameters) -> dict | None — находит invocation и проверяет привязку к задаче, действию и каноническим параметрам.
+- prepare_invocation(task_id, invocation_id, action, parameters, ...) -> dict — фиксирует PREPARED и исходное approval provenance/Git snapshot до dispatch.
+- mark_invocation_dispatching(task_id, invocation_id, action, parameters, execution_id) -> None — фиксирует границу возможного внешнего эффекта.
+- finish_invocation(execution_id, invocation_id, tool_name, result) -> None — одной SQLite-транзакцией сохраняет типизированный результат, событие EXECUTION_FINISHED, Execution SUCCEEDED и invocation SUCCEEDED.
+- mark_invocation_uncertain(invocation_id, execution_id, error) -> None — запрещает повтор для исхода, который нельзя доказать.
+- get_invocation_result(invocation_id) -> Any — возвращает только проверенный результат SUCCEEDED; повреждённый результат переводит invocation в UNCERTAIN.
 - record_event(execution_id: str, event_type: str, data: dict[str, Any] | None = None) -> ExecutionEvent — записывает событие.
 - finish_execution(execution_id: str, result: dict[str, Any] | None = None) -> None — завершает Execution как SUCCEEDED и записывает EXECUTION_FINISHED.
 - fail_execution(execution_id: str, error: str) -> None — завершает Execution как FAILED и записывает EXECUTION_FAILED.
@@ -353,6 +361,8 @@
 - Терминальные события — EXECUTION_FINISHED и EXECUTION_FAILED.
 - Порядок и согласованность событий дополнительно проверяются RecoveryManager.
 - Запись событий в SQLite и запись trace-файлов — разные операции; для трасс предусмотрены механизмы отложенной записи и восстановления.
+- Таблица tool_invocations хранит уникальную идентичность действия, task_id, action, canonical parameters, состояние PREPARED/DISPATCHING/SUCCEEDED/UNCERTAIN, execution_id, типизированный result и provenance approval/Git snapshot.
+- SQLite является источником истины. JSONL — восстанавливаемая проекция событий; повторная запись событий дедуплицируется по event_id. Ошибка проекции JSONL после durable SUCCEEDED не отменяет сохранённый результат.
 - event_type принимается как строка; не следует считать, что каждый вызов record_event автоматически ограничен ExecutionEventType.
 - ExecutionRecorder не вызывает исполнитель и не управляет разрешениями.
 - В текущей исполнительной цепочке ToolExecutor вызывает start_execution перед запуском инструмента, а затем finish_execution или fail_execution по результату. Поэтому журналирование встроено в каждый вызов инструмента, а не в Orchestrator целиком.
@@ -387,7 +397,7 @@ ToolExecutor не создаёт GitTool самостоятельно. Созд�
 
 Публичный метод:
 
-- execute(task_id: str, tool_name: str, parameters: dict[str, Any]) -> ToolExecutionResult
+- execute(task_id: str, tool_name: str, parameters: dict[str, Any], *, invocation_id: str | None = None, replay_only: bool = False) -> ToolExecutionResult
 
 Поддерживаемые имена инструментов:
 
@@ -425,8 +435,12 @@ Read-only Git-действия отображаются на методы пер
 - `git_create_and_switch_branch`, `git_stage` и `git_commit` требуют отдельного approval; до него запускаются только read-only Git-команды. Snapshot входит в canonical parameters hash существующего ApprovalManager.
 - Успешный результат `git_stage` вместе с внутренней stage receipt записывается в SQLite как ExecutionRecorder event; следующий `git_stage` или `git_commit` использует эту receipt для доказательства происхождения текущего index, в том числе после перезапуска ToolExecutor.
 - Ошибки валидации параметров Git-действий фиксируются как неуспешные выполнения через ExecutionRecorder до вызова GitTool; некорректные параметры не доходят до инструмента.
-- При успешном выполнении вызывается finish_execution().
-- При перехваченной ошибке выполнения вызывается fail_execution().
+- Без invocation_id сохраняется совместимый обычный путь finish_execution()/fail_execution().
+- С invocation_id вызов сначала фиксируется как PREPARED, перед возможным внешним эффектом — как DISPATCHING; успешный результат сохраняется атомарно с SUCCEEDED в SQLite.
+- Повтор SUCCEEDED возвращает сохранённые result и execution_id без запуска инструмента и без создания нового Execution.
+- DISPATCHING/UNCERTAIN и replay_only без доказанного SUCCEEDED никогда не запускают инструмент повторно.
+- Approval provenance проверяется при replay; для Git mutation используется исходное одобрение и snapshot фактического dispatch, без нового snapshot/approval при replay.
+- Ошибка после dispatch или ошибка сериализации/сохранения результата переводит invocation в UNCERTAIN; автоматический retry не выполняется.
 - Если запись результата в ExecutionRecorder завершается ошибкой, ToolExecutor возвращает FAILED и сообщает об ошибке журналирования.
 
 Инварианты и ограничения:
