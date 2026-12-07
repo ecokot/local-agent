@@ -5,8 +5,8 @@ import pytest
 import local_agent
 
 from local_agent.models.agent import ExecutionResult
-from local_agent.models.execution import Execution, ExecutionStatus
 from local_agent.models.approval import Approval, ApprovalStatus
+from local_agent.models.execution import Execution, ExecutionStatus
 from local_agent.models.plan import Plan
 from local_agent.state_manager import TaskStatus
 from local_agent.user_interface import UserInterface
@@ -297,7 +297,6 @@ def test_task_details_are_read_only_and_handle_missing_history(
     monkeypatch,
     capsys,
 ) -> None:
-    task_id = "task-id"
     orchestrator = FakeOrchestrator()
     approvals = FakeApprovalManager()
     recorder = SimpleNamespace(
