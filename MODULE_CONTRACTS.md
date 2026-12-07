@@ -270,7 +270,7 @@
 - IN_PROGRESS записывается до передачи действия ToolExecutor и содержит стабильный invocation_id шага.
 - Если после перезапуска у invocation_id есть durable результат со статусом SUCCEEDED, Adapter восстанавливает шаг из исходного результата и execution_id без повторного вызова инструмента. Если запись отсутствует, находится в DISPATCHING/UNCERTAIN или результат повреждён, автоматический повтор блокируется.
 - Идентичность завершённого шага сохраняется при переиспользовании совпадающего префикса новой revision; изменённые шаги получают отдельные invocation_id.
-- Результат и COMPLETED записываются до запуска следующего шага; вложенный результат инструмента сохраняется через typed-json-v1 codec, чтобы после перезапуска восстанавливались dataclass, tuple, Path и optional значения. JSON-native snapshots этапа 10.B читаются в прежнем формате.
+- Результат и COMPLETED записываются до запуска следующего шага; вложенный результат инструмента сохраняется через typed-json-v1 codec, чтобы после перезапуска восстанавливались dataclass, tuple, Path и optional значения. JSON-native значения из snapshots этапа 10.B декодируются; однако старые COMPLETED steps без invocation_id диагностируются и не переиспользуются автоматически — синтетическая identity не создаётся.
 - WAITING_FOR_APPROVAL сохраняет pending approval ID; решение по действию остаётся в ApprovalManager.
 - Для новой revision повторно используются только совпадающие подряд завершённые шаги по action и parameters. При изменении любого шага последующие зависимые результаты не переиспользуются; invocation_id переиспользованного префикса остаются прежними.
 - Изменение snapshot в пределах того же approval ID/revision запрещено; suspended или indeterminate выполнение нельзя заменить новой ревизией.
@@ -439,7 +439,7 @@ Read-only Git-действия отображаются на методы пер
 - С invocation_id вызов сначала фиксируется как PREPARED, перед возможным внешним эффектом — как DISPATCHING; успешный результат сохраняется атомарно с SUCCEEDED в SQLite.
 - Повтор SUCCEEDED возвращает сохранённые result и execution_id без запуска инструмента и без создания нового Execution.
 - DISPATCHING/UNCERTAIN и replay_only без доказанного SUCCEEDED никогда не запускают инструмент повторно.
-- Approval provenance проверяется при replay; для Git mutation используется исходное одобрение и snapshot фактического dispatch, без нового snapshot/approval при replay.
+- Approval provenance проверяется при replay; если action требует подтверждения, отсутствие исходного approval ID/fingerprint блокирует replay. Для Git mutation используется исходное одобрение и snapshot фактического dispatch, без нового snapshot/approval при replay.
 - Ошибка после dispatch или ошибка сериализации/сохранения результата переводит invocation в UNCERTAIN; автоматический retry не выполняется.
 - Если запись результата в ExecutionRecorder завершается ошибкой, ToolExecutor возвращает FAILED и сообщает об ошибке журналирования.
 
