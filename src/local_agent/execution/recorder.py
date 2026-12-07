@@ -298,6 +298,13 @@ class ExecutionRecorder:
                 "tool_name": tool_name,
                 "invocation_id": invocation_id,
                 "result_codec": "typed-json-v1",
+                **(
+                    {"result": result}
+                    if tool_name in {
+                        "git_create_and_switch_branch", "git_stage", "git_commit"
+                    } and isinstance(result, dict)
+                    else {}
+                ),
             },
         )
         with self._lock:
@@ -486,6 +493,10 @@ class ExecutionRecorder:
         try:
             return decode_result(row["result_json"])
         except ValueError as error:
+            self.mark_invocation_uncertain(
+                invocation_id, None,
+                f"Stored invocation result is corrupt or unsupported: {error}",
+            )
             raise ExecutionRecorderError(
                 f"Stored invocation result is corrupt: {error}"
             ) from error
