@@ -1421,7 +1421,7 @@ def test_dataclass_tool_result_survives_restart_and_following_step(tmp_path):
         assert len(tools["list_directory"].calls) == 1
         assert len(tools["read_file"].calls) == 1
         persisted_states = json.loads(
-            state.get_execution_progress(task_id)["steps_json"]
+            restarted_state.get_execution_progress(task_id)["steps_json"]
         )
         assert (
             persisted_states[0]["result"]["result"]["$local_agent_result_codec"]
