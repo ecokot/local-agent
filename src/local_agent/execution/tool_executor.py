@@ -204,6 +204,7 @@ class ToolExecutor:
             parameters: dict[str, Any],
             *,
             invocation_id: str | None = None,
+            replay_only: bool = False,
     ) -> ToolExecutionResult:
         if not isinstance(task_id, str) or not task_id.strip():
             return self._failed("Task ID must be a non-empty string")
@@ -217,21 +218,35 @@ class ToolExecutor:
                 existing = self._execution_recorder.get_invocation(
                     task_id, invocation_id, tool_name, parameters
                 )
+                if existing is not None and existing["status"] == "SUCCEEDED":
+                    self._validate_invocation_approval(existing, task_id)
+                    stored_result = self._execution_recorder.get_invocation_result(
+                        invocation_id
+                    )
+                    if tool_name in {
+                        "git_create_and_switch_branch", "git_stage", "git_commit"
+                    } and isinstance(stored_result, dict):
+                        stored_result = {
+                            key: value for key, value in stored_result.items()
+                            if not key.startswith("_")
+                        }
+                    return ToolExecutionResult(
+                        status=ToolExecutionStatus.SUCCEEDED,
+                        execution_id=existing["execution_id"],
+                        result=stored_result,
+                    )
+                if replay_only:
+                    state = "MISSING" if existing is None else existing["status"]
+                    return self._failed(
+                        "Invocation completion cannot be proven "
+                        f"(stored state: {state}); automatic replay is blocked."
+                    )
                 if existing is not None:
-                    if existing["status"] == "SUCCEEDED":
-                        self._validate_invocation_approval(existing, task_id)
-                        return ToolExecutionResult(
-                            status=ToolExecutionStatus.SUCCEEDED,
-                            execution_id=existing["execution_id"],
-                            result=self._execution_recorder.get_invocation_result(
-                                invocation_id
-                            ),
-                        )
                     if existing["status"] in {"DISPATCHING", "UNCERTAIN"}:
                         return self._failed(
                             "Invocation outcome is uncertain; automatic replay is blocked."
                         )
-                    if existing["status"] not in {"PREPARED"}:
+                    if existing["status"] != "PREPARED":
                         return self._failed(
                             f"Invocation cannot be replayed from state {existing['status']}"
                         )
