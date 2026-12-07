@@ -19,7 +19,7 @@ def make_plan_approval(task_id: str = "task-id") -> Approval:
         steps=[{
             "description": "Create output file",
             "action": "create_file",
-            "parameters": {"path": "output.txt"},
+            "parameters": {"path": "output.txt", "api_token": "secret-value"},
         }],
         verification_criteria=[{
             "id": "output-file",
@@ -124,7 +124,8 @@ def test_show_plan_displays_verification_criteria(capsys) -> None:
     assert "Убедиться, что output.txt существует" in output
     assert "file_exists" in output
     assert "обязательный" in output
-    assert "output.txt" not in output
+    assert "secret-value" not in output
+    assert "Параметры:" not in output
 
 
 def test_main_menu_lists_empty_tasks_and_exits(monkeypatch, capsys) -> None:
