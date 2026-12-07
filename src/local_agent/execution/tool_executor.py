@@ -363,7 +363,7 @@ class ToolExecutor:
                     task_id, invocation_id, tool_name, parameters, execution_id
                 )
             result = definition.execute(**parameters)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - tool implementations may raise arbitrary exceptions after dispatch
             if invocation_id is not None:
                 try:
                     self._execution_recorder.mark_invocation_uncertain(
@@ -633,7 +633,7 @@ class ToolExecutor:
                     "Git snapshot changed before dispatch; retry the action "
                     "to continue with the newly approved snapshot"
                 )
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - Git dispatch outcome must fail closed for every exception
                 try:
                     if invocation_id is not None:
                         self._execution_recorder.mark_invocation_uncertain(
