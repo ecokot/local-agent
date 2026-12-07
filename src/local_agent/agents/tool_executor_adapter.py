@@ -99,16 +99,64 @@ class ToolExecutorAdapter:
                 step_results=deepcopy(progress.step_results),
             )
         if record["status"] == "IN_PROGRESS":
-            return ExecutionResult(
-                success=False,
-                errors=[
-                    (
-                        "Execution stopped with an unresolved in-progress step; "
-                        "automatic replay is blocked because its outcome is unknown."
-                    )
-                ],
-                step_results=deepcopy(progress.step_results),
+            step_index = progress.next_step
+            step = progress.plan.steps[step_index]
+            state = step_states[step_index]
+            invocation_id = state.get("invocation_id")
+            if not isinstance(invocation_id, str) or not invocation_id:
+                return ExecutionResult(
+                    success=False,
+                    errors=[
+                        "Persisted in-progress step has no invocation identity; "
+                        "automatic replay is blocked."
+                    ],
+                    step_results=deepcopy(progress.step_results),
+                )
+            replay = self._tool_executor.execute(
+                task_id, step.action, step.parameters,
+                invocation_id=invocation_id,
+                replay_only=True,
             )
+            if replay.status != ToolExecutionStatus.SUCCEEDED:
+                return ExecutionResult(
+                    success=False,
+                    errors=[
+                        replay.error or
+                        "Invocation completion cannot be proven; automatic replay is blocked."
+                    ],
+                    step_results=deepcopy(progress.step_results),
+                )
+            result = {
+                "step_index": step_index,
+                "description": step.description,
+                "action": step.action,
+                "parameters": deepcopy(step.parameters),
+                "execution_id": replay.execution_id,
+                "invocation_id": invocation_id,
+                "result": deepcopy(replay.result),
+            }
+            progress.completed_steps.append(
+                _CompletedStep(
+                    signature=self._step_signature(step),
+                    invocation_id=invocation_id,
+                    result=deepcopy(result),
+                )
+            )
+            progress.step_results.append(result)
+            progress.next_step += 1
+            step_states[step_index] = self._completed_state(
+                self._step_signature(step), result
+            )
+            status = (
+                "COMPLETED"
+                if progress.next_step == len(progress.plan.steps)
+                else "RUNNING"
+            )
+            self._save_progress(
+                task_id, progress, approval_id, revision,
+                status, None, step_states,
+            )
+            record = self._state_manager.get_execution_progress(task_id)
 
         while progress.next_step < len(progress.plan.steps):
             step_index = progress.next_step
