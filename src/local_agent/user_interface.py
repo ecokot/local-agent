@@ -134,11 +134,8 @@ class UserInterface:
             print(f"- Обновлено: {progress['updated_at']}")
 
         print("\nОжидающие подтверждения:")
-        approvals = self.approval_manager.get_approvals_for_task(task_id)
-        pending = [
-            item for item in approvals
-            if item.status is ApprovalStatus.PENDING
-        ]
+        approvals = self.approval_manager.get_pending_approvals(task_id)
+        pending = approvals
         if not pending:
             print("Ожидающих подтверждений нет.")
         else:
