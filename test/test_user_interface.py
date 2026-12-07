@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from local_agent.models.agent import ExecutionResult
+from local_agent.models.execution import Execution, ExecutionStatus
 from local_agent.models.approval import Approval, ApprovalStatus
 from local_agent.models.plan import Plan
 from local_agent.state_manager import TaskStatus
@@ -123,6 +124,7 @@ def test_show_plan_displays_verification_criteria(capsys) -> None:
     assert "Убедиться, что output.txt существует" in output
     assert "file_exists" in output
     assert "обязательный" in output
+    assert "output.txt" not in output
 
 
 def test_main_menu_lists_empty_tasks_and_exits(monkeypatch, capsys) -> None:
@@ -325,6 +327,101 @@ def test_task_details_show_pending_approval_without_deciding_it(
     assert approvals.rejected == []
     assert approvals.cancelled == []
     assert orchestrator.executions == []
+
+
+
+def test_empty_task_description_does_not_create_task(monkeypatch) -> None:
+    answers = iter(["1", "   ", "4"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    orchestrator = FakeOrchestrator()
+
+    UserInterface(orchestrator, FakeApprovalManager()).run()
+
+    assert orchestrator.prepared == []
+
+
+@pytest.mark.parametrize("interrupt", [EOFError, KeyboardInterrupt])
+def test_interrupt_during_plan_decision_leaves_plan_pending(
+    monkeypatch,
+    interrupt,
+) -> None:
+    answers = iter(["1", "do something"])
+    calls = 0
+
+    def read_input(_prompt):
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            return next(answers)
+        raise interrupt
+
+    monkeypatch.setattr("builtins.input", read_input)
+    orchestrator = FakeOrchestrator()
+    approvals = FakeApprovalManager()
+
+    UserInterface(orchestrator, approvals).run()
+
+    assert orchestrator.prepared == ["do something"]
+    assert approvals.approved == []
+    assert approvals.rejected == []
+    assert approvals.cancelled == []
+    assert orchestrator.executions == []
+
+
+def test_task_details_show_review_progress_and_safe_execution_errors(
+    monkeypatch,
+    capsys,
+) -> None:
+    task_id = TASK_ID
+    orchestrator = FakeOrchestrator()
+    orchestrator.state_manager.get_review_history = lambda _task_id: [{
+        "revision": 1,
+        "approved": False,
+        "feedback": "Add a test",
+        "created_at": "2026-12-07T10:00:00+00:00",
+    }]
+    orchestrator.state_manager.get_execution_progress = lambda _task_id: {
+        "status": "WAITING_FOR_APPROVAL",
+        "revision": 1,
+        "next_step": 2,
+        "updated_at": "2026-12-07T10:01:00+00:00",
+        "steps_json": '[{"output":"must-not-be-shown"}]',
+    }
+    recorder = SimpleNamespace(
+        get_executions_for_task=lambda _task_id: [
+            Execution(
+                execution_id="execution-id",
+                task_id=task_id,
+                status=ExecutionStatus.FAILED,
+                started_at="2026-12-07T10:00:00+00:00",
+                finished_at="2026-12-07T10:02:00+00:00",
+            )
+        ],
+        get_events=lambda _execution_id: [
+            SimpleNamespace(
+                event_type="EXECUTION_FAILED",
+                timestamp="2026-12-07T10:02:00+00:00",
+                data={"error": "must-not-be-shown"},
+            )
+        ],
+    )
+    answers = iter(["3", task_id, "4"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+
+    UserInterface(
+        orchestrator,
+        FakeApprovalManager(),
+        recorder,
+    ).run()
+
+    output = capsys.readouterr().out
+    assert "Add a test" in output
+    assert "WAITING_FOR_APPROVAL" in output
+    assert "Следующий шаг: 2" in output
+    assert "execution-id" in output
+    assert "EXECUTION_FAILED" in output
+    assert "must-not-be-shown" not in output
+    assert "steps_json" not in output
 
 
 def test_invalid_and_unknown_task_ids_are_handled(monkeypatch, capsys) -> None:
