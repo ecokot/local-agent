@@ -63,7 +63,7 @@ def encode_result(value: Any) -> str:
             separators=(",", ":"),
             allow_nan=False,
         )
-    except (TypeError, ValueError, OverflowError) as error:
+    except Exception as error:
         if isinstance(error, ResultCodecError):
             raise
         raise ResultCodecError(f"Unsupported tool result: {error}") from error
@@ -76,7 +76,7 @@ def decode_result(payload: str) -> Any:
     try:
         value = json.loads(payload)
         return _decode(value)
-    except (TypeError, ValueError, KeyError, json.JSONDecodeError) as error:
+    except Exception as error:
         if isinstance(error, ResultCodecError):
             raise
         raise ResultCodecError(f"Invalid stored tool result: {error}") from error
