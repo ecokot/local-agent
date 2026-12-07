@@ -481,10 +481,10 @@ class ExecutionRecorder:
                                 """,
                                 (timestamp, execution_id),
                             )
-            except sqlite3.Error as error:
+            except sqlite3.Error as database_error:
                 raise ExecutionRecorderError(
-                    f"Could not persist uncertain invocation: {error}"
-                ) from error
+                    f"Could not persist uncertain invocation: {database_error}"
+                ) from database_error
             self._write_pending_traces()
 
     def get_invocation_result(self, invocation_id: str) -> Any:
