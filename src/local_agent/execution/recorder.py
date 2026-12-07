@@ -437,7 +437,8 @@ class ExecutionRecorder:
                         """
                         UPDATE tool_invocations
                         SET status = 'UNCERTAIN', error = ?, updated_at = ?
-                        WHERE invocation_id = ? AND status IN ('PREPARED', 'DISPATCHING')
+                        WHERE invocation_id = ?
+                          AND status IN ('PREPARED', 'DISPATCHING', 'SUCCEEDED')
                         """,
                         (error, timestamp, invocation_id),
                     )
