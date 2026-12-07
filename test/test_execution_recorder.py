@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -8,6 +9,17 @@ from local_agent.execution import (
     ExecutionEventType,
     ExecutionRecorder,
     ExecutionRecorderError,
+)
+from local_agent.execution.tools.list_directory import (
+    DirectoryEntry,
+    DirectoryListing,
+)
+from local_agent.execution.tools.run_command import RunCommandResult
+from local_agent.execution.verification import (
+    CriterionVerificationResult,
+    VerificationDetails,
+    VerificationReport,
+    VerificationStatus,
 )
 from local_agent.state_manager import StateManager
 
@@ -711,3 +723,212 @@ def test_invalid_utf8_trace_is_rejected(
 
     with pytest.raises(ExecutionRecorderError):
         ExecutionRecorder(database, traces)
+
+
+def test_invocation_result_and_execution_success_are_persisted_together(
+    recorder, task_id,
+):
+    invocation_id = "invocation-recorder-roundtrip"
+    parameters = {"path": "result.txt"}
+    recorder.prepare_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    execution_id = recorder.start_execution(task_id)
+    recorder.mark_invocation_dispatching(
+        task_id, invocation_id, "read_file", parameters, execution_id
+    )
+    original = {"content": "saved", "nested": (1, None, {"ok": True})}
+
+    recorder.finish_invocation(
+        execution_id, invocation_id, "read_file", original
+    )
+
+    invocation = recorder.get_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    assert invocation["status"] == "SUCCEEDED"
+    assert invocation["execution_id"] == execution_id
+    assert recorder.get_status(execution_id) == "SUCCEEDED"
+    assert recorder.get_invocation_result(invocation_id) == original
+
+
+def test_corrupt_durable_invocation_result_is_quarantined(
+    recorder, task_id,
+):
+    invocation_id = "invocation-recorder-corrupt"
+    parameters = {"path": "result.txt"}
+    recorder.prepare_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    execution_id = recorder.start_execution(task_id)
+    recorder.mark_invocation_dispatching(
+        task_id, invocation_id, "read_file", parameters, execution_id
+    )
+    recorder.finish_invocation(
+        execution_id, invocation_id, "read_file", {"content": "saved"}
+    )
+    recorder._connection.execute(
+        "UPDATE tool_invocations SET result_json = ? WHERE invocation_id = ?",
+        ("{broken-json", invocation_id),
+    )
+    recorder._connection.commit()
+
+    with pytest.raises(ExecutionRecorderError, match="corrupt"):
+        recorder.get_invocation_result(invocation_id)
+
+    invocation = recorder.get_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    assert invocation["status"] == "UNCERTAIN"
+
+
+
+def test_finish_invocation_projection_failure_recovers_without_duplicates(
+    tmp_path, task_id, monkeypatch,
+):
+    database = tmp_path / "agent.db"
+    traces = tmp_path / "traces"
+    recorder = ExecutionRecorder(database, traces)
+    invocation_id = "invocation-projection-recovery"
+    parameters = {"path": "projection.txt"}
+
+    recorder.prepare_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    execution_id = recorder.start_execution(task_id)
+    recorder.mark_invocation_dispatching(
+        task_id, invocation_id, "read_file", parameters, execution_id
+    )
+
+    def fail_projection():
+        raise ExecutionRecorderError("simulated JSONL projection failure")
+
+    monkeypatch.setattr(recorder, "_write_pending_traces", fail_projection)
+    result = {"content": "durably completed", "metadata": (1, None)}
+    recorder.finish_invocation(
+        execution_id, invocation_id, "read_file", result
+    )
+
+    invocation = recorder.get_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    assert invocation["status"] == "SUCCEEDED"
+    assert recorder.get_status(execution_id) == "SUCCEEDED"
+    pending = recorder._connection.execute(
+        """
+        SELECT COUNT(*) AS count
+        FROM execution_events
+        WHERE execution_id = ? AND trace_written = 0
+        """,
+        (execution_id,),
+    ).fetchone()
+    assert pending["count"] == 1
+
+    # Simulate process termination: do not call close(), which normally flushes
+    # the pending projection as part of orderly shutdown.
+    recorder._connection.close()
+    monkeypatch.undo()
+
+    recovered = ExecutionRecorder(database, traces)
+    try:
+        assert recovered.get_invocation_result(invocation_id) == result
+        events = recovered.get_events(execution_id)
+        finished = [
+            event for event in events
+            if event.event_type == "EXECUTION_FINISHED"
+        ]
+        assert len(finished) == 1
+
+        # A second recovery pass must not append the same event again.
+        recovered._write_pending_traces()
+        trace_path = traces / f"{execution_id}.jsonl"
+        trace_events = [
+            json.loads(line)
+            for line in trace_path.read_text(encoding="utf-8").splitlines()
+        ]
+        assert sum(
+            item["event_id"] == finished[0].event_id
+            for item in trace_events
+        ) == 1
+        assert recovered.get_status(execution_id) == "SUCCEEDED"
+    finally:
+        recovered.close()
+
+
+
+def test_typed_invocation_result_families_survive_recorder_reopen(
+    tmp_path, task_id,
+):
+    database = tmp_path / "agent.db"
+    traces = tmp_path / "traces"
+    recorder = ExecutionRecorder(database, traces)
+    invocation_id = "invocation-all-result-families"
+    parameters = {"request": "typed-results"}
+
+    result = {
+        "verification": VerificationReport(
+            results=(
+                CriterionVerificationResult(
+                    criterion_id="tests",
+                    criterion_type="pytest",
+                    required=True,
+                    passed=True,
+                    status=VerificationStatus.PASSED,
+                    details=VerificationDetails(
+                        command=("uv", "run", "pytest"),
+                        file_path=Path("reports/result.txt"),
+                    ),
+                ),
+            ),
+            all_required_passed=True,
+        ),
+        "listing": DirectoryListing(
+            path=".",
+            entries=(
+                DirectoryEntry(path="src", kind="directory"),
+                DirectoryEntry(path="README.md", kind="file"),
+            ),
+            truncated=False,
+        ),
+        "command": RunCommandResult(
+            command=("python", "-V"),
+            exit_code=None,
+            stdout="",
+            stderr="",
+            timed_out=False,
+            stdout_truncated=False,
+            stderr_truncated=False,
+        ),
+        "nested": (Path("artifacts/output.txt"), None, ("a", "b")),
+    }
+
+    recorder.prepare_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    execution_id = recorder.start_execution(task_id)
+    recorder.mark_invocation_dispatching(
+        task_id, invocation_id, "read_file", parameters, execution_id
+    )
+    recorder.finish_invocation(
+        execution_id, invocation_id, "read_file", result
+    )
+    assert recorder.get_status(execution_id) == "SUCCEEDED"
+    recorder._connection.close()
+
+    reopened = ExecutionRecorder(database, traces)
+    try:
+        restored = reopened.get_invocation_result(invocation_id)
+        assert restored == result
+        assert isinstance(restored["verification"], VerificationReport)
+        assert isinstance(restored["listing"], DirectoryListing)
+        assert isinstance(restored["command"], RunCommandResult)
+        assert restored["command"].exit_code is None
+        assert restored["nested"][0] == Path("artifacts/output.txt")
+        assert restored["nested"][1] is None
+        invocation = reopened.get_invocation(
+            task_id, invocation_id, "read_file", parameters
+        )
+        assert invocation["status"] == "SUCCEEDED"
+        assert reopened.get_status(execution_id) == "SUCCEEDED"
+    finally:
+        reopened.close()

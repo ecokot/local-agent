@@ -1,4 +1,5 @@
 
+import json
 from contextlib import nullcontext
 
 import pytest
@@ -42,6 +43,9 @@ class FakeGitTool:
 
     def mutation_lock(self):
         return nullcontext()
+
+    def _normalize_mutation_parameters(self, operation, parameters):
+        return dict(parameters)
 
     def prepare_mutation(self, operation, parameters, previous_stage_receipt=None):
         return dict(parameters), {"version": self.snapshot_version}
@@ -777,3 +781,448 @@ def test_git_parameter_validation_failure_is_recorded(
         "EXECUTION_STARTED",
         "EXECUTION_FAILED",
     ]
+
+
+def test_durable_invocation_replay_returns_original_result_without_dispatch(
+    executor_environment,
+    execution_recorder,
+):
+    executor, _, task_id, tools = executor_environment
+    invocation_id = "stable-invocation-001"
+
+    first = executor.execute(
+        task_id, "list_directory", {}, invocation_id=invocation_id
+    )
+    replay = executor.execute(
+        task_id, "list_directory", {}, invocation_id=invocation_id,
+        replay_only=True,
+    )
+
+    assert first.status == ToolExecutionStatus.SUCCEEDED
+    assert replay.status == ToolExecutionStatus.SUCCEEDED
+    assert replay.execution_id == first.execution_id
+    assert replay.result == first.result
+    assert len(tools["list_directory"].calls) == 1
+    assert len(execution_recorder.get_executions_for_task(task_id)) == 1
+
+
+def test_durable_invocation_rejects_changed_parameters(executor_environment):
+    executor, _, task_id, tools = executor_environment
+    invocation_id = "stable-invocation-002"
+
+    first = executor.execute(
+        task_id, "list_directory", {"path": "one"}, invocation_id=invocation_id
+    )
+    changed = executor.execute(
+        task_id, "list_directory", {"path": "two"}, invocation_id=invocation_id
+    )
+
+    assert first.status == ToolExecutionStatus.SUCCEEDED
+    assert changed.status == ToolExecutionStatus.FAILED
+    assert "different action or parameters" in changed.error
+    assert len(tools["list_directory"].calls) == 1
+
+
+def test_replay_only_never_dispatches_missing_invocation(executor_environment):
+    executor, _, task_id, tools = executor_environment
+
+    replay = executor.execute(
+        task_id, "list_directory", {}, invocation_id="missing-invocation",
+        replay_only=True,
+    )
+
+    assert replay.status == ToolExecutionStatus.FAILED
+    assert "cannot be proven" in replay.error.lower()
+    assert not tools["list_directory"].calls
+
+
+def test_durable_approved_invocation_replay_checks_original_approval(
+    executor_environment,
+):
+    executor, approval_manager, task_id, tools = executor_environment
+    parameters = {"path": "durable.txt", "content": "durable"}
+    invocation_id = "stable-invocation-003"
+
+    pending = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    approval_manager.approve(pending.approval_id)
+    first = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    replay = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id,
+        replay_only=True,
+    )
+
+    assert first.status == ToolExecutionStatus.SUCCEEDED
+    assert replay.status == ToolExecutionStatus.SUCCEEDED
+    assert replay.execution_id == first.execution_id
+    assert len(tools["create_file"].calls) == 1
+
+
+def test_durable_git_mutation_replay_does_not_recheck_snapshot_or_dispatch(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approvals, task_id, tools = executor_environment
+    invocation_id = "stable-git-invocation-001"
+    parameters = {"paths": ["file.txt"]}
+
+    pending = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    assert pending.status == ToolExecutionStatus.WAITING_FOR_APPROVAL
+    approvals.approve(pending.approval_id)
+    first = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    assert first.status == ToolExecutionStatus.SUCCEEDED
+    assert len(tools["git"].calls) == 1
+
+    # A changed repository snapshot must not trigger a new approval on replay.
+    tools["git"].snapshot_version += 1
+    replay = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id,
+        replay_only=True,
+    )
+
+    assert replay.status == ToolExecutionStatus.SUCCEEDED
+    assert replay.execution_id == first.execution_id
+    assert replay.result == first.result
+    assert "_stage_receipt" not in replay.result
+    assert len(tools["git"].calls) == 1
+    assert len(execution_recorder.get_executions_for_task(task_id)) == 1
+
+
+def test_durable_invocation_exception_is_uncertain_and_never_retried(
+    executor_environment,
+    execution_recorder,
+):
+    executor, _, task_id, tools = executor_environment
+    invocation_id = "stable-invocation-uncertain"
+    tools["list_directory"].error = RuntimeError("tool failed after dispatch")
+
+    first = executor.execute(
+        task_id, "list_directory", {}, invocation_id=invocation_id
+    )
+    second = executor.execute(
+        task_id, "list_directory", {}, invocation_id=invocation_id
+    )
+
+    invocation = execution_recorder.get_invocation(
+        task_id, invocation_id, "list_directory", {}
+    )
+    assert first.status == ToolExecutionStatus.FAILED
+    assert "uncertain" in first.error.lower()
+    assert second.status == ToolExecutionStatus.FAILED
+    assert "automatic replay is blocked" in second.error.lower()
+    assert invocation["status"] == "UNCERTAIN"
+    assert len(tools["list_directory"].calls) == 1
+
+
+
+def test_replay_of_approved_action_fails_closed_when_provenance_is_missing(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approval_manager, task_id, tools = executor_environment
+    invocation_id = "stable-invocation-missing-approval"
+    parameters = {"path": "provenance.txt", "content": "approved"}
+
+    pending = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    approval_manager.approve(pending.approval_id)
+    first = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    assert first.status == ToolExecutionStatus.SUCCEEDED
+    assert len(tools["create_file"].calls) == 1
+
+    execution_recorder._connection.execute(
+        """
+        UPDATE tool_invocations
+        SET approval_id = NULL,
+            approval_action_type = NULL,
+            approval_fingerprint = NULL
+        WHERE invocation_id = ?
+        """,
+        (invocation_id,),
+    )
+    execution_recorder._connection.commit()
+
+    replay = executor.execute(
+        task_id, "create_file", parameters,
+        invocation_id=invocation_id, replay_only=True,
+    )
+
+    assert replay.status == ToolExecutionStatus.FAILED
+    assert "approval provenance is missing" in replay.error.lower()
+    assert len(tools["create_file"].calls) == 1
+
+
+def test_replay_rejects_approval_from_another_action_same_task(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approvals, task_id, tools = executor_environment
+    invocation_id = "stable-invocation-substituted-action"
+    parameters = {"path": "original.txt", "content": "original"}
+
+    pending = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    approvals.approve(pending.approval_id)
+    completed = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    assert completed.status == ToolExecutionStatus.SUCCEEDED
+
+    substituted = approvals.request_approval(
+        task_id=task_id, action_type="WRITE_FILE", parameters=parameters
+    )
+    approvals.approve(substituted.approval_id)
+    approval_json, _ = approvals._serialize_parameters(substituted.parameters)
+
+    execution_recorder._connection.execute(
+        """
+        UPDATE tool_invocations
+        SET approval_id = ?, approval_action_type = ?,
+            approval_parameters_json = ?, approval_fingerprint = ?,
+            git_snapshot_json = NULL
+        WHERE invocation_id = ?
+        """,
+        (substituted.approval_id, "WRITE_FILE", approval_json,
+         substituted.parameters_hash, invocation_id),
+    )
+    execution_recorder._connection.commit()
+
+    replay = executor.execute(
+        task_id, "create_file", parameters,
+        invocation_id=invocation_id, replay_only=True,
+    )
+    assert replay.status == ToolExecutionStatus.FAILED
+    assert "action type" in replay.error.lower()
+    assert len(tools["create_file"].calls) == 1
+
+
+def test_replay_rejects_approval_for_different_parameters_same_action(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approvals, task_id, tools = executor_environment
+    invocation_id = "stable-invocation-substituted-parameters"
+    parameters = {"path": "original.txt", "content": "original"}
+
+    pending = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    approvals.approve(pending.approval_id)
+    completed = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    assert completed.status == ToolExecutionStatus.SUCCEEDED
+
+    substituted = approvals.request_approval(
+        task_id=task_id,
+        action_type="CREATE_FILE",
+        parameters={"path": "different.txt", "content": "different"},
+    )
+    approvals.approve(substituted.approval_id)
+    approval_json, _ = approvals._serialize_parameters(substituted.parameters)
+
+    execution_recorder._connection.execute(
+        """
+        UPDATE tool_invocations
+        SET approval_id = ?, approval_action_type = ?,
+            approval_parameters_json = ?, approval_fingerprint = ?
+        WHERE invocation_id = ?
+        """,
+        (substituted.approval_id, "CREATE_FILE", approval_json,
+         substituted.parameters_hash, invocation_id),
+    )
+    execution_recorder._connection.commit()
+
+    replay = executor.execute(
+        task_id, "create_file", parameters,
+        invocation_id=invocation_id, replay_only=True,
+    )
+    assert replay.status == ToolExecutionStatus.FAILED
+    assert "approved parameters" in replay.error.lower()
+    assert len(tools["create_file"].calls) == 1
+
+
+def test_git_replay_rejects_substituted_approved_parameters(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approvals, task_id, tools = executor_environment
+    invocation_id = "stable-git-substituted-parameters"
+    parameters = {"paths": ["file.txt"]}
+
+    pending = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    approvals.approve(pending.approval_id)
+    completed = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    assert completed.status == ToolExecutionStatus.SUCCEEDED
+
+    original = execution_recorder.get_invocation(
+        task_id, invocation_id, "git_stage", parameters
+    )
+    original_snapshot = json.loads(original["git_snapshot_json"])
+    substituted_payload = {
+        "operation": "git_stage",
+        "parameters": {"paths": ["other.txt"]},
+        "snapshot": original_snapshot,
+        "previous_stage_receipt": None,
+    }
+    substituted = approvals.request_approval(
+        task_id=task_id, action_type="GIT_STAGE", parameters=substituted_payload
+    )
+    approvals.approve(substituted.approval_id)
+    approval_json, _ = approvals._serialize_parameters(substituted.parameters)
+
+    execution_recorder._connection.execute(
+        """
+        UPDATE tool_invocations
+        SET approval_id = ?, approval_action_type = ?,
+            approval_parameters_json = ?, approval_fingerprint = ?
+        WHERE invocation_id = ?
+        """,
+        (substituted.approval_id, "GIT_STAGE", approval_json,
+         substituted.parameters_hash, invocation_id),
+    )
+    execution_recorder._connection.commit()
+
+    replay = executor.execute(
+        task_id, "git_stage", parameters,
+        invocation_id=invocation_id, replay_only=True,
+    )
+    assert replay.status == ToolExecutionStatus.FAILED
+    assert "approved parameters" in replay.error.lower()
+    assert len(tools["git"].calls) == 1
+
+
+def test_git_replay_rejects_approval_for_different_dispatch_snapshot(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approvals, task_id, tools = executor_environment
+    invocation_id = "stable-git-substituted-snapshot"
+    parameters = {"paths": ["file.txt"]}
+
+    pending = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    approvals.approve(pending.approval_id)
+    completed = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    assert completed.status == ToolExecutionStatus.SUCCEEDED
+
+    original = execution_recorder.get_invocation(
+        task_id, invocation_id, "git_stage", parameters
+    )
+    substituted_payload = {
+        "operation": "git_stage",
+        "parameters": {"paths": ["file.txt"]},
+        "snapshot": {"version": 999},
+        "previous_stage_receipt": None,
+    }
+    substituted = approvals.request_approval(
+        task_id=task_id, action_type="GIT_STAGE", parameters=substituted_payload
+    )
+    approvals.approve(substituted.approval_id)
+    approval_json, _ = approvals._serialize_parameters(substituted.parameters)
+
+    execution_recorder._connection.execute(
+        """
+        UPDATE tool_invocations
+        SET approval_id = ?, approval_action_type = ?,
+            approval_parameters_json = ?, approval_fingerprint = ?
+        WHERE invocation_id = ?
+        """,
+        (substituted.approval_id, "GIT_STAGE", approval_json,
+         substituted.parameters_hash, invocation_id),
+    )
+    execution_recorder._connection.commit()
+
+    replay = executor.execute(
+        task_id, "git_stage", parameters,
+        invocation_id=invocation_id, replay_only=True,
+    )
+    assert replay.status == ToolExecutionStatus.FAILED
+    assert "dispatch snapshot" in replay.error.lower()
+    assert json.loads(original["git_snapshot_json"]) != substituted_payload["snapshot"]
+    assert len(tools["git"].calls) == 1
+
+
+def test_durable_git_invocation_requires_fresh_approval_after_snapshot_change(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approvals, task_id, tools = executor_environment
+    invocation_id = "stable-git-snapshot-change"
+    parameters = {"paths": ["file.txt"]}
+
+    pending = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    assert pending.status == ToolExecutionStatus.WAITING_FOR_APPROVAL
+    approvals.approve(pending.approval_id)
+
+    # The repository changes after approval but before dispatch.
+    tools["git"].snapshot_version += 1
+    refreshed = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+
+    assert refreshed.status == ToolExecutionStatus.WAITING_FOR_APPROVAL
+    assert refreshed.approval_id != pending.approval_id
+    assert tools["git"].calls == []
+    assert execution_recorder.get_executions_for_task(task_id) == []
+
+
+def test_invocation_identity_isolated_across_tasks_and_steps(
+    executor_environment,
+    state_manager,
+    execution_recorder,
+):
+    executor, _, task_id, tools = executor_environment
+    other_task_id = state_manager.create_task("Second invocation task")
+    parameters = {"path": ".", "max_entries": 5}
+
+    first_step = executor.execute(
+        task_id, "list_directory", parameters,
+        invocation_id="task-one-step-one",
+    )
+    second_step = executor.execute(
+        task_id, "list_directory", parameters,
+        invocation_id="task-one-step-two",
+    )
+    other_task = executor.execute(
+        other_task_id, "list_directory", parameters,
+        invocation_id="task-two-step-one",
+    )
+
+    assert all(
+        result.status == ToolExecutionStatus.SUCCEEDED
+        for result in (first_step, second_step, other_task)
+    )
+    assert len({first_step.execution_id, second_step.execution_id,
+                other_task.execution_id}) == 3
+    assert len(tools["list_directory"].calls) == 3
+
+    cross_task_reuse = executor.execute(
+        other_task_id, "list_directory", parameters,
+        invocation_id="task-one-step-one", replay_only=True,
+    )
+    assert cross_task_reuse.status == ToolExecutionStatus.FAILED
+    assert "different task" in cross_task_reuse.error.lower()
+    assert len(tools["list_directory"].calls) == 3
+    assert len(execution_recorder.get_executions_for_task(task_id)) == 2
+    assert len(execution_recorder.get_executions_for_task(other_task_id)) == 1

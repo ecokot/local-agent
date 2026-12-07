@@ -63,8 +63,8 @@
 5. ToolExecutorAdapter последовательно передаёт каждый шаг в ToolExecutor: имя действия и параметры.
 6. ToolExecutor проверяет инструмент и параметры, при необходимости создаёт запрос подтверждения отдельного действия через ApprovalManager, а после одобрения запускает инструмент.
 7. ToolExecutor использует ExecutionRecorder для записи каждого фактического вызова инструмента.
-8. ToolExecutorAdapter собирает результаты шагов и возвращает ExecutionResult. Если требуется подтверждение, он возвращает состояние ожидания и сохраняет текущий прогресс в памяти процесса.
-9. После одобрения отдельного действия Orchestrator повторно вызывает Executor с тем же task_id и Plan; Adapter продолжает с ожидающего шага, не повторяя уже завершённые.
+8. ToolExecutorAdapter собирает результаты шагов и возвращает ExecutionResult. При persistent-режиме (StateManager передан в конструктор) он сохраняет прогресс и typed tool results в SQLite; runtime-кэш остаётся только ускоряющей копией.
+9. После одобрения отдельного действия Orchestrator повторно вызывает Executor с тем же task_id и Plan; Adapter продолжает с ожидающего шага. После перезапуска доказанно завершённый вызов восстанавливается по invocation identity из SQLite без повторного запуска; при отсутствии доказательства dispatch блокируется.
 10. Только после полного успешного выполнения Orchestrator передаёт Reviewer исходный Plan и фактический ExecutionResult со step_results.
 11. Orchestrator завершает задачу как SUCCEEDED или FAILED на основании результата Reviewer и исполнения.
 
@@ -77,7 +77,7 @@
 - ExecutionRecorder встроен в ToolExecutor, а не вызывается Orchestrator напрямую.
 - RecoveryManager вызывается из startup-функции main() до создания и запуска UserInterface; сам Orchestrator не управляет восстановлением.
 - StubPlanner, StubExecutor и StubReviewer остаются тестовыми заглушками. StubExecutor — не единственный вариант Executor: ToolExecutorAdapter является реализацией контракта Executor для выполнения плана через инструменты.
-- Прогресс ToolExecutorAdapter хранится только в памяти процесса. Восстановление позиции и продолжение плана после перезапуска не реализованы. Approval отдельного Git-действия и stage receipt сохраняются в SQLite; повторный вызов ToolExecutor с тем же task_id/action/parameters может возобновить действие после перезапуска.
+- При persistent-режиме ToolExecutorAdapter сохраняет snapshot плана, статусы шагов, invocation identity и результаты в SQLite; in-memory режим без StateManager остаётся legacy-вариантом. Startup RecoveryManager не запускает инструменты. После явного повторного входа через Orchestrator Adapter может восстановить завершённый шаг только при наличии доказанного SUCCEEDED invocation с валидным typed result; DISPATCHING/UNCERTAIN/повреждённые записи блокируют replay.
 
 ## 3. Инвентаризация модулей
 
@@ -241,7 +241,7 @@
 - Хотя Planner Protocol содержит revise_plan, текущий Orchestrator не реализует цикл пересмотра плана по замечаниям Reviewer.
 - Текущий цикл не является полноценным coder → reviewer → coder loop.
 - Executor получает task_id и Plan.
-- ToolExecutorAdapter хранит прогресс шагов только в памяти процесса; восстановление этого прогресса после перезапуска не реализовано.
+- При переданном StateManager ToolExecutorAdapter сохраняет прогресс в SQLite и восстанавливает его при явном повторном вызове; без StateManager остаётся legacy in-memory режим.
 - execute_approved_plan(approval_id: str) -> ReviewResult | ExecutionResult возвращает результат ожидания подтверждения/исполнения либо итог Reviewer.
 - Не считать наличие Reviewer доказательством независимого анализа кода: это определяется конкретной реализацией переданного объекта.
 
@@ -267,10 +267,12 @@
 
 - Канонический snapshot Plan защищён SHA-256; несоответствие hash или структуры шагов диагностируется до вызова инструмента.
 - Статусы шага: NOT_STARTED, IN_PROGRESS, WAITING_FOR_APPROVAL, COMPLETED и FAILED.
-- IN_PROGRESS записывается до передачи действия ToolExecutor. Неопределённый IN_PROGRESS не повторяется автоматически.
-- Результат и COMPLETED записываются до запуска следующего шага.
+- IN_PROGRESS записывается до передачи действия ToolExecutor и содержит стабильный invocation_id шага.
+- Если после перезапуска у invocation_id есть durable результат со статусом SUCCEEDED, Adapter восстанавливает шаг из исходного результата и execution_id без повторного вызова инструмента. Если запись отсутствует, находится в DISPATCHING/UNCERTAIN или результат повреждён, автоматический повтор блокируется.
+- Идентичность завершённого шага сохраняется при переиспользовании совпадающего префикса новой revision; изменённые шаги получают отдельные invocation_id.
+- Результат и COMPLETED записываются до запуска следующего шага; вложенный результат инструмента сохраняется через typed-json-v1 codec, чтобы после перезапуска восстанавливались dataclass, tuple, Path и optional значения. JSON-native значения из snapshots этапа 10.B декодируются; однако старые COMPLETED steps без invocation_id диагностируются и не переиспользуются автоматически — синтетическая identity не создаётся.
 - WAITING_FOR_APPROVAL сохраняет pending approval ID; решение по действию остаётся в ApprovalManager.
-- Для новой revision повторно используются только совпадающие подряд завершённые шаги по action и parameters. При изменении любого шага последующие зависимые результаты не переиспользуются.
+- Для новой revision повторно используются только совпадающие подряд завершённые шаги по action и parameters. При изменении любого шага последующие зависимые результаты не переиспользуются; invocation_id переиспользованного префикса остаются прежними.
 - Изменение snapshot в пределах того же approval ID/revision запрещено; suspended или indeterminate выполнение нельзя заменить новой ревизией.
 - Adapter не принимает решений Reviewer/Verification и не запускает инструменты при startup recovery.
 
@@ -335,6 +337,12 @@
 Публичные методы:
 
 - start_execution(task_id: str) -> str — создаёт Execution в RUNNING и начальное событие; возвращает execution_id.
+- get_invocation(task_id, invocation_id, action, parameters) -> dict | None — находит invocation и проверяет привязку к задаче, действию и каноническим параметрам.
+- prepare_invocation(task_id, invocation_id, action, parameters, ...) -> dict — фиксирует PREPARED и исходное approval provenance/Git snapshot до dispatch.
+- mark_invocation_dispatching(task_id, invocation_id, action, parameters, execution_id) -> None — фиксирует границу возможного внешнего эффекта.
+- finish_invocation(execution_id, invocation_id, tool_name, result) -> None — одной SQLite-транзакцией сохраняет типизированный результат, событие EXECUTION_FINISHED, Execution SUCCEEDED и invocation SUCCEEDED.
+- mark_invocation_uncertain(invocation_id, execution_id, error) -> None — запрещает повтор для исхода, который нельзя доказать.
+- get_invocation_result(invocation_id) -> Any — возвращает только проверенный результат SUCCEEDED; повреждённый результат переводит invocation в UNCERTAIN.
 - record_event(execution_id: str, event_type: str, data: dict[str, Any] | None = None) -> ExecutionEvent — записывает событие.
 - finish_execution(execution_id: str, result: dict[str, Any] | None = None) -> None — завершает Execution как SUCCEEDED и записывает EXECUTION_FINISHED.
 - fail_execution(execution_id: str, error: str) -> None — завершает Execution как FAILED и записывает EXECUTION_FAILED.
@@ -353,6 +361,8 @@
 - Терминальные события — EXECUTION_FINISHED и EXECUTION_FAILED.
 - Порядок и согласованность событий дополнительно проверяются RecoveryManager.
 - Запись событий в SQLite и запись trace-файлов — разные операции; для трасс предусмотрены механизмы отложенной записи и восстановления.
+- Таблица tool_invocations хранит уникальную идентичность действия, task_id, action, canonical parameters, состояние PREPARED/DISPATCHING/SUCCEEDED/UNCERTAIN, execution_id, типизированный result и provenance approval/Git snapshot.
+- SQLite является источником истины. JSONL — восстанавливаемая проекция событий; повторная запись событий дедуплицируется по event_id. Ошибка проекции JSONL после durable SUCCEEDED не отменяет сохранённый результат.
 - event_type принимается как строка; не следует считать, что каждый вызов record_event автоматически ограничен ExecutionEventType.
 - ExecutionRecorder не вызывает исполнитель и не управляет разрешениями.
 - В текущей исполнительной цепочке ToolExecutor вызывает start_execution перед запуском инструмента, а затем finish_execution или fail_execution по результату. Поэтому журналирование встроено в каждый вызов инструмента, а не в Orchestrator целиком.
@@ -387,7 +397,7 @@ ToolExecutor не создаёт GitTool самостоятельно. Созд�
 
 Публичный метод:
 
-- execute(task_id: str, tool_name: str, parameters: dict[str, Any]) -> ToolExecutionResult
+- execute(task_id: str, tool_name: str, parameters: dict[str, Any], *, invocation_id: str | None = None, replay_only: bool = False) -> ToolExecutionResult
 
 Поддерживаемые имена инструментов:
 
@@ -425,8 +435,12 @@ Read-only Git-действия отображаются на методы пер
 - `git_create_and_switch_branch`, `git_stage` и `git_commit` требуют отдельного approval; до него запускаются только read-only Git-команды. Snapshot входит в canonical parameters hash существующего ApprovalManager.
 - Успешный результат `git_stage` вместе с внутренней stage receipt записывается в SQLite как ExecutionRecorder event; следующий `git_stage` или `git_commit` использует эту receipt для доказательства происхождения текущего index, в том числе после перезапуска ToolExecutor.
 - Ошибки валидации параметров Git-действий фиксируются как неуспешные выполнения через ExecutionRecorder до вызова GitTool; некорректные параметры не доходят до инструмента.
-- При успешном выполнении вызывается finish_execution().
-- При перехваченной ошибке выполнения вызывается fail_execution().
+- Без invocation_id сохраняется совместимый обычный путь finish_execution()/fail_execution().
+- С invocation_id вызов сначала фиксируется как PREPARED, перед возможным внешним эффектом — как DISPATCHING; успешный результат сохраняется атомарно с SUCCEEDED в SQLite.
+- Повтор SUCCEEDED возвращает сохранённые result и execution_id без запуска инструмента и без создания нового Execution.
+- DISPATCHING/UNCERTAIN и replay_only без доказанного SUCCEEDED никогда не запускают инструмент повторно.
+- Approval provenance проверяется при replay; если action требует подтверждения, отсутствие исходного approval ID/fingerprint блокирует replay. Для Git mutation используется исходное одобрение и snapshot фактического dispatch, без нового snapshot/approval при replay.
+- Ошибка после dispatch или ошибка сериализации/сохранения результата переводит invocation в UNCERTAIN; автоматический retry не выполняется.
 - Если запись результата в ExecutionRecorder завершается ошибкой, ToolExecutor возвращает FAILED и сообщает об ошибке журналирования.
 
 Инварианты и ограничения:
@@ -777,8 +791,10 @@ ToolExecutorAdapter — реализация контракта Executor для 
 
 Публичный контракт:
 
-- __init__(tool_executor: ToolExecutor) -> None
+- __init__(tool_executor: ToolExecutor, state_manager: StateManager | None = None) -> None
+- set_plan_approval_context(task_id: str, approval_id: str, revision: int) -> None
 - execute(task_id: str, plan: Plan) -> ExecutionResult
+- clear_progress(task_id: str) -> None
 
 Поведение ToolExecutorAdapter:
 
@@ -789,7 +805,7 @@ ToolExecutorAdapter — реализация контракта Executor для 
 - После одобрения Orchestrator повторно вызывает Executor с тем же task_id и Plan. Adapter продолжает с сохранённого индекса, не повторяя ранее завершённые шаги.
 - При ошибке инструмента завершает выполнение с ошибкой.
 - Если переданный при продолжении Plan отличается от сохранённого, продолжение отклоняется.
-- Прогресс и накопленные step_results хранятся в словаре Adapter в памяти процесса. После перезапуска процесса они теряются; механизм восстановления/перепостроения прогресса отсутствует.
+- Runtime-кэш и step_results доступны в памяти процесса; при переданном StateManager авторитетный прогресс хранится в SQLite. При повторном входе Adapter валидирует snapshot и восстанавливает завершённые шаги. Для IN_PROGRESS он принимает только durable SUCCEEDED invocation result; неопределённые/повреждённые вызовы блокируются. Startup RecoveryManager инструменты не запускает.
 
 Заглушки в stubs.py:
 
@@ -1040,7 +1056,7 @@ ExecutionRecorder поддерживает несколько Execution для �
 
 1. Orchestrator не использует ModelClient/ModelRouter/ContextManager.
 2. RecoveryManager вызывается из main() при старте до UserInterface.run(); неопределённые задачи выводятся в консоль и не переводятся в терминальные статусы.
-3. ToolExecutorAdapter хранит прогресс выполнения только в памяти процесса; после перезапуска продолжить с ожидающего шага нельзя.
+3. ToolExecutorAdapter с StateManager хранит прогресс в SQLite; продолжение после перезапуска выполняется только при явном повторном входе через Orchestrator. Незавершённые вызовы без durable доказательства не повторяются.
 4. Planner.revise_plan определён, но не участвует в цикле выполнения.
 5. Текущий цикл не включает автоматическое исправление замечаний Reviewer и повторный запуск Coder.
 6. Текущий набор статусов TaskStatus не содержит отдельных состояний для планирования, ревью или ожидания исправлений.
@@ -1085,7 +1101,7 @@ ExecutionRecorder поддерживает несколько Execution для �
 - Автоматическое построение контекста задачи из файлов и состояния проекта.
 - Расширение и уточнение политик разрешений за пределами текущего фиксированного набора инструментов.
 - Цикл coder → reviewer → coder с ограничением попыток и формальным условием выхода.
-- Восстановление прогресса ToolExecutorAdapter и продолжение прерванного плана после перезапуска.
+- Автоматический запуск инструментов при startup recovery; восстановление требует явного повторного входа через Orchestrator и durable доказательства завершения вызова.
 - Автоматическая политика retry/backoff.
 - Отдельная роль Coder как конкретный Protocol/реализация.
 - Полное управление жизненным циклом локального рабочего пространства проекта.

@@ -1,3 +1,4 @@
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -202,12 +203,60 @@ class ToolExecutor:
             task_id: str,
             tool_name: str,
             parameters: dict[str, Any],
+            *,
+            invocation_id: str | None = None,
+            replay_only: bool = False,
     ) -> ToolExecutionResult:
         if not isinstance(task_id, str) or not task_id.strip():
             return self._failed("Task ID must be a non-empty string")
 
         if not isinstance(tool_name, str) or not tool_name:
             return self._failed("Tool name must be a non-empty string")
+        if invocation_id is not None:
+            if not isinstance(invocation_id, str) or not invocation_id.strip():
+                return self._failed("Invocation ID must be a non-empty string")
+            try:
+                existing = self._execution_recorder.get_invocation(
+                    task_id, invocation_id, tool_name, parameters
+                )
+                if existing is not None and existing["status"] == "SUCCEEDED":
+                    self._validate_invocation_approval(existing, task_id)
+                    stored_result = self._execution_recorder.get_invocation_result(
+                        invocation_id
+                    )
+                    if tool_name in {
+                        "git_create_and_switch_branch", "git_stage", "git_commit"
+                    } and isinstance(stored_result, dict):
+                        stored_result = {
+                            key: value for key, value in stored_result.items()
+                            if not key.startswith("_")
+                        }
+                    return ToolExecutionResult(
+                        status=ToolExecutionStatus.SUCCEEDED,
+                        execution_id=existing["execution_id"],
+                        result=stored_result,
+                    )
+                if replay_only:
+                    state = "MISSING" if existing is None else existing["status"]
+                    return self._failed(
+                        "Invocation completion cannot be proven "
+                        f"(stored state: {state}); automatic replay is blocked."
+                    )
+                if existing is not None:
+                    if existing["status"] in {"DISPATCHING", "UNCERTAIN"}:
+                        return self._failed(
+                            "Invocation outcome is uncertain; automatic replay is blocked."
+                        )
+                    if existing["status"] != "PREPARED":
+                        return self._failed(
+                            f"Invocation cannot be replayed from state {existing['status']}"
+                        )
+                else:
+                    self._execution_recorder.prepare_invocation(
+                        task_id, invocation_id, tool_name, parameters
+                    )
+            except (ExecutionRecorderError, ValueError, TypeError) as error:
+                return self._failed(f"Invocation validation failed: {error}")
 
         definition = self._tools.get(tool_name)
 
@@ -230,7 +279,9 @@ class ToolExecutor:
         if tool_name in {
             "git_create_and_switch_branch", "git_stage", "git_commit"
         }:
-            return self._execute_git_mutation(task_id, tool_name, parameters)
+            return self._execute_git_mutation(
+                task_id, tool_name, parameters, invocation_id=invocation_id
+            )
 
         validation_error = self._validate_git_parameters(
             tool_name,
@@ -264,6 +315,13 @@ class ToolExecutor:
             if approval.status != ApprovalStatus.APPROVED:
                 return self._failed(
                     f"Action is not approved: {approval.status}"
+                )
+            if invocation_id is not None:
+                self._execution_recorder.prepare_invocation(
+                    task_id, invocation_id, tool_name, parameters,
+                    approval_id=approval.approval_id,
+                    approval_action_type=definition.action_type,
+                    approval_parameters=parameters,
                 )
 
         try:
@@ -301,17 +359,26 @@ class ToolExecutor:
                         "The tool was not executed."
                     )
 
+            if invocation_id is not None:
+                self._execution_recorder.mark_invocation_dispatching(
+                    task_id, invocation_id, tool_name, parameters, execution_id
+                )
             result = definition.execute(**parameters)
-        except (
-                ValueError,
-                TypeError,
-                OSError,
-                RuntimeError,
-                KeyError,
-                AttributeError,
-                LookupError,
-                ArithmeticError,
-        ) as error:
+        # Tool implementations may raise arbitrary exceptions after dispatch.
+        except Exception as error:  # noqa: BLE001
+            if invocation_id is not None:
+                try:
+                    self._execution_recorder.mark_invocation_uncertain(
+                        invocation_id, execution_id,
+                        f"Tool raised after dispatch or dispatch state became uncertain: {error}",
+                    )
+                except ExecutionRecorderError:
+                    pass
+                return ToolExecutionResult(
+                    status=ToolExecutionStatus.FAILED,
+                    execution_id=execution_id,
+                    error=f"Tool outcome is uncertain; automatic replay is blocked: {error}",
+                )
             try:
                 self._execution_recorder.fail_execution(
                     execution_id,
@@ -335,10 +402,15 @@ class ToolExecutor:
             )
 
         try:
-            self._execution_recorder.finish_execution(
-                execution_id,
-                {"tool_name": tool_name},
-            )
+            if invocation_id is not None:
+                self._execution_recorder.finish_invocation(
+                    execution_id, invocation_id, tool_name, result
+                )
+            else:
+                self._execution_recorder.finish_execution(
+                    execution_id,
+                    {"tool_name": tool_name},
+                )
         except ExecutionRecorderError as error:
             return ToolExecutionResult(
                 status=ToolExecutionStatus.FAILED,
@@ -378,7 +450,8 @@ class ToolExecutor:
         return None
 
     def _execute_git_mutation(
-        self, task_id: str, tool_name: str, parameters: dict[str, Any]
+        self, task_id: str, tool_name: str, parameters: dict[str, Any],
+        *, invocation_id: str | None = None,
     ) -> ToolExecutionResult:
         receipt = self._latest_git_stage_receipt(task_id) if tool_name in {
             "git_stage", "git_commit"
@@ -475,11 +548,38 @@ class ToolExecutor:
                     f"Git approval verification failed. The operation was not executed: {error}"
                 )
 
+            execution_id = None
             try:
+                if invocation_id is not None:
+                    self._execution_recorder.prepare_invocation(
+                        task_id, invocation_id, tool_name, parameters,
+                        approval_id=approval.approval_id,
+                        approval_action_type=action_type,
+                        approval_parameters=current_approval_parameters,
+                        git_snapshot=current_snapshot,
+                    )
                 execution_id = self._execution_recorder.start_execution(task_id)
-            except ExecutionRecorderError as error:
+                if invocation_id is not None:
+                    self._execution_recorder.mark_invocation_dispatching(
+                        task_id, invocation_id, tool_name, parameters, execution_id
+                    )
+            except (ExecutionRecorderError, ValueError, TypeError) as error:
+                if execution_id is not None:
+                    if invocation_id is not None:
+                        try:
+                            self._execution_recorder.mark_invocation_uncertain(
+                                invocation_id, execution_id,
+                                f"Could not persist dispatch boundary: {error}",
+                            )
+                        except ExecutionRecorderError:
+                            pass
+                    else:
+                        try:
+                            self._execution_recorder.fail_execution(execution_id, str(error))
+                        except ExecutionRecorderError:
+                            pass
                 return self._failed(
-                    f"Could not start execution record. The Git operation was not executed: {error}"
+                    f"Could not durably prepare Git execution; operation was not executed: {error}"
                 )
 
             try:
@@ -487,18 +587,27 @@ class ToolExecutor:
                     tool_name, current_normalized, current_snapshot, current_receipt
                 )
             except GitSnapshotChangedError as error:
+                message = str(error)
                 try:
-                    self._execution_recorder.fail_execution(
-                        execution_id, str(error)
-                    )
+                    if invocation_id is not None:
+                        self._execution_recorder.reset_invocation_after_pre_dispatch_abort(
+                            invocation_id, execution_id, message
+                        )
+                    else:
+                        self._execution_recorder.fail_execution(execution_id, message)
                 except ExecutionRecorderError as recorder_error:
+                    if invocation_id is not None:
+                        try:
+                            self._execution_recorder.mark_invocation_uncertain(
+                                invocation_id, execution_id,
+                                f"Could not record pre-dispatch abort: {recorder_error}",
+                            )
+                        except ExecutionRecorderError:
+                            pass
                     return ToolExecutionResult(
                         status=ToolExecutionStatus.FAILED,
                         execution_id=execution_id,
-                        error=(
-                            "Git snapshot changed before the command, and the "
-                            f"stale execution could not be recorded: {recorder_error}"
-                        ),
+                        error=f"Git snapshot changed before dispatch; recording failed: {recorder_error}",
                     )
                 refreshed_parameters = {
                     "operation": tool_name,
@@ -514,7 +623,7 @@ class ToolExecutor:
                     )
                 except (ValueError, TypeError, RuntimeError, OSError) as approval_error:
                     return self._failed(
-                        "Git snapshot changed before the command; "
+                        "Git snapshot changed before dispatch; "
                         f"new approval could not be requested: {approval_error}"
                     )
                 if refreshed.status == ApprovalStatus.PENDING:
@@ -523,32 +632,44 @@ class ToolExecutor:
                         approval_id=refreshed.approval_id,
                     )
                 return self._failed(
-                    "Git snapshot changed before the command; retry the action "
-                    "to resume against the newly approved snapshot"
+                    "Git snapshot changed before dispatch; retry the action "
+                    "to continue with the newly approved snapshot"
                 )
-            except (
-                ValueError, TypeError, OSError, RuntimeError, KeyError,
-                AttributeError, LookupError, ArithmeticError,
-            ) as error:
+            # Every Git dispatch exception must fail closed to avoid unsafe replay.
+            except Exception as error:  # noqa: BLE001
                 try:
-                    self._execution_recorder.fail_execution(execution_id, str(error))
+                    if invocation_id is not None:
+                        self._execution_recorder.mark_invocation_uncertain(
+                            invocation_id, execution_id,
+                            f"Git mutation outcome is uncertain: {error}",
+                        )
+                    else:
+                        self._execution_recorder.fail_execution(execution_id, str(error))
                 except ExecutionRecorderError as recorder_error:
                     return ToolExecutionResult(
                         status=ToolExecutionStatus.FAILED,
                         execution_id=execution_id,
-                        error=f"Git operation failed: {error}. Failure recording also failed: {recorder_error}",
+                        error=f"Git operation outcome is uncertain: {error}; recording failed: {recorder_error}",
                     )
                 return ToolExecutionResult(
                     status=ToolExecutionStatus.FAILED,
                     execution_id=execution_id,
-                    error=str(error),
+                    error=(
+                        f"Git operation outcome is uncertain; automatic replay is blocked: {error}"
+                        if invocation_id is not None else str(error)
+                    ),
                 )
 
             try:
-                self._execution_recorder.finish_execution(
-                    execution_id,
-                    {"tool_name": tool_name, "result": result},
-                )
+                if invocation_id is not None:
+                    self._execution_recorder.finish_invocation(
+                        execution_id, invocation_id, tool_name, result
+                    )
+                else:
+                    self._execution_recorder.finish_execution(
+                        execution_id,
+                        {"tool_name": tool_name, "result": result},
+                    )
             except ExecutionRecorderError as error:
                 return ToolExecutionResult(
                     status=ToolExecutionStatus.FAILED,
@@ -562,6 +683,137 @@ class ToolExecutor:
                 execution_id=execution_id,
                 result={key: value for key, value in result.items() if not key.startswith("_")},
             )
+
+    def _validate_invocation_approval(
+            self,
+            invocation: dict[str, Any],
+            task_id: str,
+    ) -> None:
+        approval_id = invocation["approval_id"]
+        action_type = invocation["approval_action_type"]
+        fingerprint = invocation["approval_fingerprint"]
+        definition = self._tools.get(invocation["action"])
+        if definition is None:
+            raise ExecutionRecorderError(
+                "Invocation approval provenance references an unknown action"
+            )
+        if approval_id is None:
+            if (
+                definition.requires_approval
+                or action_type is not None
+                or fingerprint is not None
+                or invocation.get("approval_parameters_json") is not None
+                or invocation.get("git_snapshot_json") is not None
+            ):
+                raise ExecutionRecorderError(
+                    "Invocation approval provenance is missing or incomplete"
+                )
+            return
+        if not definition.requires_approval:
+            raise ExecutionRecorderError(
+                "Invocation approval provenance exists for an action that does not require approval"
+            )
+        if not isinstance(approval_id, str) or not approval_id:
+            raise ExecutionRecorderError("Invocation approval ID is invalid")
+        if action_type != definition.action_type:
+            raise ExecutionRecorderError(
+                "Invocation approval action type does not match the executed action"
+            )
+
+        try:
+            invocation_parameters = json.loads(invocation["parameters_json"])
+            approval_parameters = json.loads(
+                invocation["approval_parameters_json"]
+            )
+            git_snapshot = (
+                json.loads(invocation["git_snapshot_json"])
+                if invocation.get("git_snapshot_json") is not None
+                else None
+            )
+        except (TypeError, ValueError) as error:
+            raise ExecutionRecorderError(
+                "Invocation approval provenance contains invalid persisted JSON"
+            ) from error
+
+        if not isinstance(invocation_parameters, dict) or not isinstance(
+            approval_parameters, dict
+        ):
+            raise ExecutionRecorderError(
+                "Invocation approval provenance has an invalid parameter shape"
+            )
+
+        approval = self._approval_manager.get_approval(approval_id)
+        if (
+            approval.task_id != task_id
+            or approval.action_type != definition.action_type
+            or approval.status != ApprovalStatus.APPROVED
+        ):
+            raise ExecutionRecorderError(
+                "Original invocation approval is missing, changed, or not approved"
+            )
+
+        _, actual_fingerprint = self._approval_manager._serialize_parameters(
+            approval.parameters
+        )
+        if actual_fingerprint != fingerprint:
+            raise ExecutionRecorderError(
+                "Original invocation approval fingerprint does not match"
+            )
+        if approval.parameters != approval_parameters:
+            raise ExecutionRecorderError(
+                "Stored approval parameters do not match the referenced approval"
+            )
+
+        if invocation["action"] in {
+            "git_create_and_switch_branch", "git_stage", "git_commit"
+        }:
+            if set(approval_parameters) != {
+                "operation", "parameters", "snapshot", "previous_stage_receipt"
+            }:
+                raise ExecutionRecorderError(
+                    "Git approval provenance has an invalid parameter shape"
+                )
+            if approval_parameters["operation"] != invocation["action"]:
+                raise ExecutionRecorderError(
+                    "Git approval operation does not match the invocation action"
+                )
+            if not isinstance(approval_parameters["parameters"], dict):
+                raise ExecutionRecorderError(
+                    "Git approval parameters are invalid"
+                )
+            if invocation["action"] == "git_create_and_switch_branch":
+                normalized_parameters = {
+                    "branch_name": invocation_parameters.get("branch_name")
+                }
+            else:
+                try:
+                    normalized_parameters = self._git_tool._normalize_mutation_parameters(
+                        invocation["action"], invocation_parameters
+                    )
+                except (ValueError, TypeError, RuntimeError, OSError) as error:
+                    raise ExecutionRecorderError(
+                        f"Git invocation parameters cannot be validated: {error}"
+                    ) from error
+            if approval_parameters["parameters"] != normalized_parameters:
+                raise ExecutionRecorderError(
+                    "Git approved parameters do not match the invocation parameters"
+                )
+            if (
+                not isinstance(git_snapshot, dict)
+                or approval_parameters["snapshot"] != git_snapshot
+            ):
+                raise ExecutionRecorderError(
+                    "Git approved snapshot does not match the actual dispatch snapshot"
+                )
+        else:
+            if approval_parameters != invocation_parameters:
+                raise ExecutionRecorderError(
+                    "Approved parameters do not match the invocation parameters"
+                )
+            if git_snapshot is not None:
+                raise ExecutionRecorderError(
+                    "Non-Git invocation contains an unexpected Git dispatch snapshot"
+                )
 
     @staticmethod
     def _validate_parameters(
