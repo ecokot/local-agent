@@ -131,6 +131,8 @@ def _encode(value: Any) -> Any:
 
 
 def _decode(value: Any) -> Any:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ResultCodecError("Non-finite stored floats are not supported")
     if value is None or isinstance(value, (str, bool, int, float)):
         return value
     if not isinstance(value, dict):
