@@ -144,6 +144,28 @@ def test_main_menu_lists_empty_tasks_and_exits(monkeypatch, capsys) -> None:
     assert "Выход." in output
 
 
+
+def test_task_list_displays_id_description_and_status(monkeypatch, capsys) -> None:
+    task = SimpleNamespace(
+        task_id=TASK_ID,
+        description="A saved task",
+        status=TaskStatus.SUCCEEDED,
+    )
+    answers = iter(["2", "4"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    ui = UserInterface(
+        FakeOrchestrator(tasks=[task]),
+        FakeApprovalManager(),
+    )
+
+    ui.run()
+
+    output = capsys.readouterr().out
+    assert TASK_ID in output
+    assert "A saved task" in output
+    assert "SUCCEEDED" in output
+
+
 def test_invalid_menu_input_is_reprompted(monkeypatch, capsys) -> None:
     answers = iter(["", "unknown", "4"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
