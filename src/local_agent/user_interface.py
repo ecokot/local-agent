@@ -7,7 +7,7 @@ from local_agent.approval_manager import ApprovalManager
 from local_agent.execution.recorder import ExecutionRecorder
 from local_agent.execution.verification import VerificationReport
 from local_agent.models.agent import ExecutionResult, ReviewResult
-from local_agent.models.approval import Approval, ApprovalStatus
+from local_agent.models.approval import Approval
 from local_agent.models.plan import Plan
 from local_agent.orchestrator import Orchestrator
 from local_agent.state_manager import TaskStatus
