@@ -1209,7 +1209,12 @@ def test_in_progress_step_recovers_from_durable_tool_result_without_replay(
                     "description": "List root",
                     "action": "list_directory",
                     "parameters": {"path": ".", "max_entries": 5},
-                }
+                },
+                {
+                    "description": "Read project README",
+                    "action": "read_file",
+                    "parameters": {"path": "README.md"},
+                },
             ],
         )
         adapter._load_or_create_progress(task_id, plan, None, 0)
@@ -1244,8 +1249,10 @@ def test_in_progress_step_recovers_from_durable_tool_result_without_replay(
         recovered = restored_adapter.execute(task_id, plan)
 
         assert recovered.success is True
+        assert len(recovered.step_results) == 2
         assert recovered.step_results[0]["invocation_id"] == invocation_id
         assert len(tools["list_directory"].calls) == 1
+        assert len(tools["read_file"].calls) == 1
         assert state.get_execution_progress(task_id)["status"] == "COMPLETED"
     finally:
         close_environment(environment)
@@ -1319,7 +1326,8 @@ def test_revised_plan_preserves_invocation_identity_for_reused_prefix(tmp_path):
 
 def test_dataclass_tool_result_survives_restart_and_following_step(tmp_path):
     environment = build_environment(tmp_path)
-    state, _, _, tools, adapter, task_id = environment
+    active_environment = environment
+    state, approvals, recorder, tools, adapter, task_id = environment
 
     try:
         listing = DirectoryListing(
@@ -1364,12 +1372,47 @@ def test_dataclass_tool_result_survives_restart_and_following_step(tmp_path):
                 },
             ],
         )
-        adapter.clear_progress(task_id)
+        # Reopen every SQLite-backed component to prove the result survives
+        # a real recorder/state connection restart, not only an Adapter reset.
+        database = tmp_path / "agent.db"
+        trace_directory = tmp_path / "traces"
+        recorder.close()
+        approvals.close()
+        state.close()
+
+        restarted_state = StateManager(database)
+        restarted_approvals = ApprovalManager(
+            connection=restarted_state.connection,
+            state_manager=restarted_state,
+        )
+        restarted_recorder = ExecutionRecorder(database, trace_directory)
+        restarted_executor = ToolExecutor(
+            approval_manager=restarted_approvals,
+            execution_recorder=restarted_recorder,
+            **{
+                name: tool for name, tool in tools.items()
+                if name != "git"
+            },
+            git_tool=tools["git"],
+        )
         restored_adapter = ToolExecutorAdapter(
-            adapter._tool_executor,
-            state_manager=state,
+            restarted_executor,
+            state_manager=restarted_state,
+        )
+        active_environment = (
+            restarted_state, restarted_approvals, restarted_recorder,
+            tools, restored_adapter, task_id,
         )
         restored_adapter.set_plan_approval_context(task_id, "typed-plan-1", 1)
+
+        durable_replay = restarted_executor.execute(
+            task_id, "list_directory", first_plan.steps[0].parameters,
+            invocation_id=first.step_results[0]["invocation_id"],
+            replay_only=True,
+        )
+        assert durable_replay.status == ToolExecutionStatus.SUCCEEDED
+        assert durable_replay.result == listing
+
         restored = restored_adapter.execute(task_id, revised_plan)
 
         assert restored.success is True
@@ -1384,5 +1427,62 @@ def test_dataclass_tool_result_survives_restart_and_following_step(tmp_path):
             persisted_states[0]["result"]["result"]["$local_agent_result_codec"]
             == "typed-json-v1"
         )
+    finally:
+        close_environment(active_environment)
+
+
+
+def test_legacy_completed_progress_without_invocation_identity_is_blocked(
+    tmp_path,
+):
+    environment = build_environment(tmp_path)
+    state, _, _, tools, adapter, task_id = environment
+
+    try:
+        plan = Plan(
+            summary="Legacy progress must fail closed",
+            verification_criteria=[
+                {
+                    "id": "tests",
+                    "type": "pytest",
+                    "description": "Run the project test suite",
+                    "parameters": {},
+                }
+            ],
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                }
+            ],
+        )
+        completed = adapter.execute(task_id, plan)
+        assert completed.success is True
+        assert len(tools["list_directory"].calls) == 1
+
+        progress = state.get_execution_progress(task_id)
+        states = json.loads(progress["steps_json"])
+        states[0]["result"].pop("invocation_id")
+        state.connection.execute(
+            """
+            UPDATE execution_progress
+            SET steps_json = ?
+            WHERE task_id = ?
+            """,
+            (json.dumps(states, ensure_ascii=False), task_id),
+        )
+        state.connection.commit()
+
+        restored_adapter = ToolExecutorAdapter(
+            adapter._tool_executor,
+            state_manager=state,
+        )
+        restored = restored_adapter.execute(task_id, plan)
+
+        assert restored.success is False
+        assert restored.errors
+        assert "missing fields: invocation_id" in restored.errors[0]
+        assert len(tools["list_directory"].calls) == 1
     finally:
         close_environment(environment)
