@@ -576,6 +576,12 @@ class ToolExecutorAdapter:
 
     @staticmethod
     def _encode_persisted_result(value: Any) -> dict[str, str]:
+        if (
+            isinstance(value, dict)
+            and set(value) == {"$local_agent_result_codec", "payload"}
+            and value["$local_agent_result_codec"] == "typed-json-v1"
+        ):
+            return value
         from local_agent.execution.result_codec import encode_result
 
         return {
