@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import pytest
 
 import local_agent
-
 from local_agent.models.agent import ExecutionResult
 from local_agent.models.approval import Approval, ApprovalStatus
 from local_agent.models.execution import Execution, ExecutionStatus
