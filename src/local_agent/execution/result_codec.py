@@ -79,6 +79,14 @@ def decode_result(payload: str) -> Any:
 
 
 def _encode(value: Any) -> Any:
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ResultCodecError("Non-finite floats are not supported")
+        return value
+    if isinstance(value, Path):
+        return {"$type": "path", "value": str(value)}
     if isinstance(value, Enum):
         type_name = type(value).__module__ + "." + type(value).__qualname__
         if type_name not in _ALLOWED_ENUMS:
@@ -88,14 +96,6 @@ def _encode(value: Any) -> Any:
             "class": type_name,
             "value": _encode(value.value),
         }
-    if value is None or isinstance(value, (str, bool, int)):
-        return value
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ResultCodecError("Non-finite floats are not supported")
-        return value
-    if isinstance(value, Path):
-        return {"$type": "path", "value": str(value)}
     if is_dataclass(value) and not isinstance(value, type):
         type_name = type(value).__module__ + "." + type(value).__qualname__
         if type_name not in _ALLOWED_DATACLASSES:
