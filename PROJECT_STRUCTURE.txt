@@ -1,7 +1,7 @@
-ЭТАП: 10.B принят и объединён в main; 10.C следующий
-КОММИТ: 4fbd895
-ДАТА: 2026-11-30
-ИСТОЧНИК: GitHub tracked-file inventory after merge PR #33
+ЭТАП: 10 полностью завершён; 10.A, 10.B и 10.C приняты и объединены в main
+КОММИТ: 1d8e64e
+ДАТА: 2026-12-07
+ИСТОЧНИК: GitHub tracked-file inventory after merge PR #36
 
 СТРУКТУРА ПРОЕКТА
 local-agent
@@ -20,15 +20,19 @@ local-agent
 |   |       +--- LA-9D-01.md
 |   |       \--- LA-9G-01.md
 |   +--- stage-10
-|   |   \--- report
-|   |       \--- LA-10A-01.md
+|   |   +--- report
+|   |   |   +--- LA-10A-01.md
+|   |   |   +--- LA-10B-01.md
+|   |   |   \--- LA-10C-01.md
+|   |   \--- task
+|   |       \--- LA-10C-01.md
 |   +--- templates
 |   |   +--- REPORT_TEMPLATE.md
 |   |   \--- TASK_TEMPLATE.md
 |   +--- DEVELOPMENT_HISTORY.md
-|   +--- EXECUTION_BACKEND.md
-|   +--- EXECUTION_BACKEND_IMAGE.md
 |   +--- EXECUTION_BACKEND_IMAGE_REPORT.md
+|   +--- EXECUTION_BACKEND_IMAGE.md
+|   +--- EXECUTION_BACKEND.md
 |   +--- EXECUTION_ISOLATION_RESEARCH.md
 |   \--- PROJECT_STRUCTURE_SCRIPT.md
 +--- skills
@@ -59,6 +63,7 @@ local-agent
 |   |   |   +--- backend.py
 |   |   |   +--- models.py
 |   |   |   +--- recorder.py
+|   |   |   +--- result_codec.py
 |   |   |   +--- tool_executor.py
 |   |   |   +--- verification.py
 |   |   |   \--- workspace.py
@@ -100,17 +105,18 @@ local-agent
 |   +--- test_list_directory.py
 |   +--- test_model_client.py
 |   +--- test_model_router.py
-|   +--- test_orchestrator.py
 |   +--- test_orchestrator_verification.py
+|   +--- test_orchestrator.py
 |   +--- test_plan_approval.py
 |   +--- test_plan_models.py
 |   +--- test_read_file.py
 |   +--- test_recovery_manager.py
+|   +--- test_result_codec.py
 |   +--- test_run_command.py
 |   +--- test_run_tests.py
 |   +--- test_state_manager.py
-|   +--- test_tool_executor.py
 |   +--- test_tool_executor_adapter.py
+|   +--- test_tool_executor.py
 |   +--- test_user_interface.py
 |   +--- test_verification_executor.py
 |   +--- test_windows_runner.py
@@ -120,8 +126,8 @@ local-agent
 +--- .python-version
 +--- check_model.py
 +--- MODULE_CONTRACTS.md
-+--- PROJECT_STRUCTURE.txt
 +--- plan.MD
++--- PROJECT_STRUCTURE.txt
 +--- pyproject.toml
 +--- README.md
 \--- uv.lock
