@@ -315,10 +315,7 @@ class UserInterface:
                 return
 
             print("\nВыполнение не завершено успешно.")
-            if result.output:
-                print(result.output)
-            for error in result.errors:
-                print(f"Ошибка: {error}")
+            print(f"Зафиксировано ошибок: {len(result.errors)}")
             return
 
     @staticmethod
@@ -335,7 +332,7 @@ class UserInterface:
                 f"статус: {check.status.value}"
             )
             if check.diagnostic:
-                print(f"      Диагностика: {check.diagnostic}")
+                print("      Диагностика: доступна")
 
         print(
             "Обязательные проверки: "
@@ -374,9 +371,3 @@ class UserInterface:
                 f"   {index}. [{criterion.id}] {criterion.description} "
                 f"({criterion.type}; {requirement})"
             )
-            parameters = criterion.parameters.model_dump(mode="json")
-            if parameters:
-                print(
-                    "      Параметры: "
-                    f"{cls._format_safe_value(parameters)}"
-                )
