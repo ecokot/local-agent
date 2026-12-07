@@ -241,7 +241,7 @@
 - Хотя Planner Protocol содержит revise_plan, текущий Orchestrator не реализует цикл пересмотра плана по замечаниям Reviewer.
 - Текущий цикл не является полноценным coder → reviewer → coder loop.
 - Executor получает task_id и Plan.
-- ToolExecutorAdapter хранит прогресс шагов только в памяти процесса; восстановление этого прогресса после перезапуска не реализовано.
+- При переданном StateManager ToolExecutorAdapter сохраняет прогресс в SQLite и восстанавливает его при явном повторном вызове; без StateManager остаётся legacy in-memory режим.
 - execute_approved_plan(approval_id: str) -> ReviewResult | ExecutionResult возвращает результат ожидания подтверждения/исполнения либо итог Reviewer.
 - Не считать наличие Reviewer доказательством независимого анализа кода: это определяется конкретной реализацией переданного объекта.
 
@@ -791,8 +791,10 @@ ToolExecutorAdapter — реализация контракта Executor для 
 
 Публичный контракт:
 
-- __init__(tool_executor: ToolExecutor) -> None
+- __init__(tool_executor: ToolExecutor, state_manager: StateManager | None = None) -> None
+- set_plan_approval_context(task_id: str, approval_id: str, revision: int) -> None
 - execute(task_id: str, plan: Plan) -> ExecutionResult
+- clear_progress(task_id: str) -> None
 
 Поведение ToolExecutorAdapter:
 
@@ -803,7 +805,7 @@ ToolExecutorAdapter — реализация контракта Executor для 
 - После одобрения Orchestrator повторно вызывает Executor с тем же task_id и Plan. Adapter продолжает с сохранённого индекса, не повторяя ранее завершённые шаги.
 - При ошибке инструмента завершает выполнение с ошибкой.
 - Если переданный при продолжении Plan отличается от сохранённого, продолжение отклоняется.
-- Прогресс и накопленные step_results хранятся в словаре Adapter в памяти процесса. После перезапуска процесса они теряются; механизм восстановления/перепостроения прогресса отсутствует.
+- Runtime-кэш и step_results доступны в памяти процесса; при переданном StateManager авторитетный прогресс хранится в SQLite. При повторном входе Adapter валидирует snapshot и восстанавливает завершённые шаги. Для IN_PROGRESS он принимает только durable SUCCEEDED invocation result; неопределённые/повреждённые вызовы блокируются. Startup RecoveryManager инструменты не запускает.
 
 Заглушки в stubs.py:
 
@@ -1054,7 +1056,7 @@ ExecutionRecorder поддерживает несколько Execution для �
 
 1. Orchestrator не использует ModelClient/ModelRouter/ContextManager.
 2. RecoveryManager вызывается из main() при старте до UserInterface.run(); неопределённые задачи выводятся в консоль и не переводятся в терминальные статусы.
-3. ToolExecutorAdapter хранит прогресс выполнения только в памяти процесса; после перезапуска продолжить с ожидающего шага нельзя.
+3. ToolExecutorAdapter с StateManager хранит прогресс в SQLite; продолжение после перезапуска выполняется только при явном повторном входе через Orchestrator. Незавершённые вызовы без durable доказательства не повторяются.
 4. Planner.revise_plan определён, но не участвует в цикле выполнения.
 5. Текущий цикл не включает автоматическое исправление замечаний Reviewer и повторный запуск Coder.
 6. Текущий набор статусов TaskStatus не содержит отдельных состояний для планирования, ревью или ожидания исправлений.
@@ -1099,7 +1101,7 @@ ExecutionRecorder поддерживает несколько Execution для �
 - Автоматическое построение контекста задачи из файлов и состояния проекта.
 - Расширение и уточнение политик разрешений за пределами текущего фиксированного набора инструментов.
 - Цикл coder → reviewer → coder с ограничением попыток и формальным условием выхода.
-- Восстановление прогресса ToolExecutorAdapter и продолжение прерванного плана после перезапуска.
+- Автоматический запуск инструментов при startup recovery; восстановление требует явного повторного входа через Orchestrator и durable доказательства завершения вызова.
 - Автоматическая политика retry/backoff.
 - Отдельная роль Coder как конкретный Protocol/реализация.
 - Полное управление жизненным циклом локального рабочего пространства проекта.
