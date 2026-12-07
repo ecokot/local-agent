@@ -15,8 +15,8 @@ from local_agent.state_manager import StateManager
 @dataclass
 class _CompletedStep:
     signature: tuple[str, str]
-    invocation_id: str
     result: dict[str, Any]
+    invocation_id: str = ""
 
 
 @dataclass
