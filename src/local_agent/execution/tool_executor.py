@@ -781,14 +781,19 @@ class ToolExecutor:
                 raise ExecutionRecorderError(
                     "Git approval parameters are invalid"
                 )
-            try:
-                normalized_parameters = self._git_tool._normalize_mutation_parameters(
-                    invocation["action"], invocation_parameters
-                )
-            except (ValueError, TypeError, RuntimeError, OSError) as error:
-                raise ExecutionRecorderError(
-                    f"Git invocation parameters cannot be validated: {error}"
-                ) from error
+            if invocation["action"] == "git_create_and_switch_branch":
+                normalized_parameters = {
+                    "branch_name": invocation_parameters.get("branch_name")
+                }
+            else:
+                try:
+                    normalized_parameters = self._git_tool._normalize_mutation_parameters(
+                        invocation["action"], invocation_parameters
+                    )
+                except (ValueError, TypeError, RuntimeError, OSError) as error:
+                    raise ExecutionRecorderError(
+                        f"Git invocation parameters cannot be validated: {error}"
+                    ) from error
             if approval_parameters["parameters"] != normalized_parameters:
                 raise ExecutionRecorderError(
                     "Git approved parameters do not match the invocation parameters"
