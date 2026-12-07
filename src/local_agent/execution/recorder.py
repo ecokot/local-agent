@@ -334,7 +334,10 @@ class ExecutionRecorder:
                         """,
                         (
                             event.event_id, execution_id, event.event_type,
-                            event.timestamp, json.dumps(event.data, ensure_ascii=False),
+                            event.timestamp,
+                            json.dumps(
+                                self._sanitize(event.data), ensure_ascii=False
+                            ),
                         ),
                     )
                     self._connection.execute(
