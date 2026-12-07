@@ -3,6 +3,7 @@ import json
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
 from local_agent.execution.models import ToolExecutionStatus
 from local_agent.execution.tool_executor import ToolExecutor
@@ -14,6 +15,7 @@ from local_agent.state_manager import StateManager
 @dataclass
 class _CompletedStep:
     signature: tuple[str, str]
+    invocation_id: str
     result: dict[str, Any]
 
 
@@ -117,9 +119,13 @@ class ToolExecutorAdapter:
                 step_index < len(progress.completed_steps)
                 and progress.completed_steps[step_index].signature == signature
             ):
-                completed = progress.completed_steps[step_index].result
+                completed_step = progress.completed_steps[step_index]
+                completed = completed_step.result
                 progress.step_results.append(
-                    self._result_for_step(step, step_index, completed)
+                    self._result_for_step(
+                        step, step_index, completed,
+                        invocation_id=completed_step.invocation_id,
+                    )
                 )
                 progress.next_step += 1
                 step_states[step_index] = self._completed_state(
@@ -131,9 +137,13 @@ class ToolExecutorAdapter:
                 )
                 continue
 
+            invocation_id = self._invocation_identity(
+                task_id, approval_id, revision, step_index
+            )
             step_states[step_index] = {
                 "status": "IN_PROGRESS",
                 "signature": list(signature),
+                "invocation_id": invocation_id,
                 "result": None,
             }
             self._save_progress(
@@ -144,13 +154,15 @@ class ToolExecutorAdapter:
             # Keep IN_PROGRESS durable if execute raises: the external side
             # effect may have happened even if the process did not receive its result.
             tool_result = self._tool_executor.execute(
-                task_id, step.action, step.parameters
+                task_id, step.action, step.parameters,
+                invocation_id=invocation_id,
             )
 
             if tool_result.status == ToolExecutionStatus.WAITING_FOR_APPROVAL:
                 step_states[step_index] = {
                     "status": "WAITING_FOR_APPROVAL",
                     "signature": list(signature),
+                    "invocation_id": invocation_id,
                     "result": None,
                 }
                 self._save_progress(
@@ -176,6 +188,7 @@ class ToolExecutorAdapter:
                 step_states[step_index] = {
                     "status": "FAILED",
                     "signature": list(signature),
+                    "invocation_id": invocation_id,
                     "result": {"error": error},
                 }
                 self._save_progress(
@@ -195,10 +208,15 @@ class ToolExecutorAdapter:
                 "action": step.action,
                 "parameters": deepcopy(step.parameters),
                 "execution_id": tool_result.execution_id,
+                "invocation_id": invocation_id,
                 "result": deepcopy(tool_result.result),
             }
             progress.completed_steps.append(
-                _CompletedStep(signature=signature, result=deepcopy(result))
+                _CompletedStep(
+                    signature=signature,
+                    invocation_id=invocation_id,
+                    result=deepcopy(result),
+                )
             )
             progress.step_results.append(result)
             progress.next_step += 1
@@ -357,14 +375,23 @@ class ToolExecutorAdapter:
                 raise ValueError("completed prefix contains a non-completed step")
             result = state["result"]
             step = plan.steps[index]
+            invocation_id = result.get("invocation_id")
+            if not isinstance(invocation_id, str) or not invocation_id:
+                # Completed records from the 10.B format predate invocation IDs.
+                invocation_id = cls._legacy_invocation_identity(
+                    row["task_id"], row["approval_id"], row["revision"], index
+                )
             progress.completed_steps.append(
                 _CompletedStep(
                     signature=cls._step_signature(step),
+                    invocation_id=invocation_id,
                     result=deepcopy(result),
                 )
             )
             progress.step_results.append(
-                cls._result_for_step(step, index, result)
+                cls._result_for_step(
+                    step, index, result, invocation_id=invocation_id
+                )
             )
         progress.next_step = row["next_step"]
         return progress
@@ -477,6 +504,13 @@ class ToolExecutorAdapter:
         if not isinstance(execution_id, str) or not execution_id.strip():
             raise ValueError(
                 f"completed step {step_index} result has an invalid execution_id"
+            )
+        invocation_id = result.get("invocation_id")
+        if invocation_id is not None and (
+            not isinstance(invocation_id, str) or not invocation_id
+        ):
+            raise ValueError(
+                f"completed step {step_index} result has an invalid invocation_id"
             )
 
     @staticmethod
@@ -624,14 +658,44 @@ class ToolExecutorAdapter:
         self._approval_context.pop(task_id, None)
 
     @staticmethod
+    def _invocation_identity(
+            task_id: str,
+            approval_id: str | None,
+            revision: int,
+            step_index: int,
+    ) -> str:
+        identity = (
+            f"local-agent:{task_id}:{approval_id or 'unapproved'}:"
+            f"{revision}:{step_index}"
+        )
+        return str(uuid5(NAMESPACE_URL, identity))
+
+    @staticmethod
+    def _legacy_invocation_identity(
+            task_id: str,
+            approval_id: str | None,
+            revision: int,
+            step_index: int,
+    ) -> str:
+        identity = (
+            f"local-agent-10b-legacy:{task_id}:{approval_id or 'unapproved'}:"
+            f"{revision}:{step_index}"
+        )
+        return str(uuid5(NAMESPACE_URL, identity))
+
+    @staticmethod
     def _result_for_step(
         step: PlanStep,
         step_index: int,
         result: dict[str, Any],
+        *,
+        invocation_id: str | None = None,
     ) -> dict[str, Any]:
         reused = deepcopy(result)
         reused["step_index"] = step_index
         reused["description"] = step.description
         reused["action"] = step.action
         reused["parameters"] = deepcopy(step.parameters)
+        if invocation_id is not None:
+            reused["invocation_id"] = invocation_id
         return reused
