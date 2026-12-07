@@ -546,6 +546,7 @@ class ToolExecutor:
                     f"Git approval verification failed. The operation was not executed: {error}"
                 )
 
+            execution_id = None
             try:
                 if invocation_id is not None:
                     self._execution_recorder.prepare_invocation(
@@ -561,6 +562,20 @@ class ToolExecutor:
                         task_id, invocation_id, tool_name, parameters, execution_id
                     )
             except (ExecutionRecorderError, ValueError, TypeError) as error:
+                if execution_id is not None:
+                    if invocation_id is not None:
+                        try:
+                            self._execution_recorder.mark_invocation_uncertain(
+                                invocation_id, execution_id,
+                                f"Could not persist dispatch boundary: {error}",
+                            )
+                        except ExecutionRecorderError:
+                            pass
+                    else:
+                        try:
+                            self._execution_recorder.fail_execution(execution_id, str(error))
+                        except ExecutionRecorderError:
+                            pass
                 return self._failed(
                     f"Could not durably prepare Git execution; operation was not executed: {error}"
                 )
