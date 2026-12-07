@@ -711,3 +711,60 @@ def test_invalid_utf8_trace_is_rejected(
 
     with pytest.raises(ExecutionRecorderError):
         ExecutionRecorder(database, traces)
+
+
+def test_invocation_result_and_execution_success_are_persisted_together(
+    recorder, task_id,
+):
+    invocation_id = "invocation-recorder-roundtrip"
+    parameters = {"path": "result.txt"}
+    recorder.prepare_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    execution_id = recorder.start_execution(task_id)
+    recorder.mark_invocation_dispatching(
+        task_id, invocation_id, "read_file", parameters, execution_id
+    )
+    original = {"content": "saved", "nested": (1, None, {"ok": True})}
+
+    recorder.finish_invocation(
+        execution_id, invocation_id, "read_file", original
+    )
+
+    invocation = recorder.get_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    assert invocation["status"] == "SUCCEEDED"
+    assert invocation["execution_id"] == execution_id
+    assert recorder.get_status(execution_id) == "SUCCEEDED"
+    assert recorder.get_invocation_result(invocation_id) == original
+
+
+def test_corrupt_durable_invocation_result_is_quarantined(
+    recorder, task_id,
+):
+    invocation_id = "invocation-recorder-corrupt"
+    parameters = {"path": "result.txt"}
+    recorder.prepare_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    execution_id = recorder.start_execution(task_id)
+    recorder.mark_invocation_dispatching(
+        task_id, invocation_id, "read_file", parameters, execution_id
+    )
+    recorder.finish_invocation(
+        execution_id, invocation_id, "read_file", {"content": "saved"}
+    )
+    recorder._connection.execute(
+        "UPDATE tool_invocations SET result_json = ? WHERE invocation_id = ?",
+        ("{broken-json", invocation_id),
+    )
+    recorder._connection.commit()
+
+    with pytest.raises(ExecutionRecorderError, match="corrupt"):
+        recorder.get_invocation_result(invocation_id)
+
+    invocation = recorder.get_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    assert invocation["status"] == "UNCERTAIN"
