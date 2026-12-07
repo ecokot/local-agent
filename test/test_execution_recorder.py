@@ -1,8 +1,20 @@
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
+from local_agent.execution.tools.list_directory import (
+    DirectoryEntry,
+    DirectoryListing,
+)
+from local_agent.execution.tools.run_command import RunCommandResult
+from local_agent.execution.verification import (
+    CriterionVerificationResult,
+    VerificationDetails,
+    VerificationReport,
+    VerificationStatus,
+)
 from local_agent.execution import (
     ExecutionEvent,
     ExecutionEventType,
@@ -841,3 +853,82 @@ def test_finish_invocation_projection_failure_recovers_without_duplicates(
         assert recovered.get_status(execution_id) == "SUCCEEDED"
     finally:
         recovered.close()
+
+
+
+def test_typed_invocation_result_families_survive_recorder_reopen(
+    tmp_path, task_id,
+):
+    database = tmp_path / "agent.db"
+    traces = tmp_path / "traces"
+    recorder = ExecutionRecorder(database, traces)
+    invocation_id = "invocation-all-result-families"
+    parameters = {"request": "typed-results"}
+
+    result = {
+        "verification": VerificationReport(
+            results=(
+                CriterionVerificationResult(
+                    criterion_id="tests",
+                    criterion_type="pytest",
+                    required=True,
+                    passed=True,
+                    status=VerificationStatus.PASSED,
+                    details=VerificationDetails(
+                        command=("uv", "run", "pytest"),
+                        file_path=Path("reports/result.txt"),
+                    ),
+                ),
+            ),
+            all_required_passed=True,
+        ),
+        "listing": DirectoryListing(
+            path=".",
+            entries=(
+                DirectoryEntry(path="src", kind="directory"),
+                DirectoryEntry(path="README.md", kind="file"),
+            ),
+            truncated=False,
+        ),
+        "command": RunCommandResult(
+            command=("python", "-V"),
+            exit_code=None,
+            stdout="",
+            stderr="",
+            timed_out=False,
+            stdout_truncated=False,
+            stderr_truncated=False,
+        ),
+        "nested": (Path("artifacts/output.txt"), None, ("a", "b")),
+    }
+
+    recorder.prepare_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    execution_id = recorder.start_execution(task_id)
+    recorder.mark_invocation_dispatching(
+        task_id, invocation_id, "read_file", parameters, execution_id
+    )
+    recorder.finish_invocation(
+        execution_id, invocation_id, "read_file", result
+    )
+    assert recorder.get_status(execution_id) == "SUCCEEDED"
+    recorder._connection.close()
+
+    reopened = ExecutionRecorder(database, traces)
+    try:
+        restored = reopened.get_invocation_result(invocation_id)
+        assert restored == result
+        assert isinstance(restored["verification"], VerificationReport)
+        assert isinstance(restored["listing"], DirectoryListing)
+        assert isinstance(restored["command"], RunCommandResult)
+        assert restored["command"].exit_code is None
+        assert restored["nested"][0] == Path("artifacts/output.txt")
+        assert restored["nested"][1] is None
+        invocation = reopened.get_invocation(
+            task_id, invocation_id, "read_file", parameters
+        )
+        assert invocation["status"] == "SUCCEEDED"
+        assert reopened.get_status(execution_id) == "SUCCEEDED"
+    finally:
+        reopened.close()
