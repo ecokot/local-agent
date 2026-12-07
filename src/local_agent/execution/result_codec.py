@@ -22,7 +22,6 @@ from local_agent.execution.verification import (
     VerificationStatus,
 )
 
-
 _ALLOWED_DATACLASSES = {
     cls.__module__ + "." + cls.__qualname__: cls
     for cls in (
