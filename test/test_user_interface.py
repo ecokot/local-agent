@@ -9,6 +9,8 @@ from local_agent.models.plan import Plan
 from local_agent.state_manager import TaskStatus
 from local_agent.user_interface import UserInterface
 
+TASK_ID = "00000000-0000-0000-0000-000000000001"
+
 
 def make_plan_approval(task_id: str = "task-id") -> Approval:
     plan = Plan(
@@ -45,7 +47,7 @@ class FakeStateManager:
         return self.tasks
 
     def get_task(self, task_id):
-        if task_id != "task-id":
+        if task_id not in {"task-id", TASK_ID}:
             raise ValueError(f"Unknown task: {task_id}")
         return SimpleNamespace(
             task_id=task_id,
@@ -275,7 +277,7 @@ def test_task_details_are_read_only_and_handle_missing_history(
     recorder = SimpleNamespace(
         get_executions_for_task=lambda _task_id: [],
     )
-    answers = iter(["3", task_id, "4"])
+    answers = iter(["3", TASK_ID, "4"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     ui = UserInterface(orchestrator, approvals, recorder)
 
@@ -309,7 +311,7 @@ def test_task_details_show_pending_approval_without_deciding_it(
     approvals.get_pending_approvals = lambda _task_id: [pending]
     orchestrator = FakeOrchestrator()
     recorder = SimpleNamespace(get_executions_for_task=lambda _task_id: [])
-    answers = iter(["3", "task-id", "4"])
+    answers = iter(["3", TASK_ID, "4"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     ui = UserInterface(orchestrator, approvals, recorder)
 
