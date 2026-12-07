@@ -889,3 +889,29 @@ def test_durable_git_mutation_replay_does_not_recheck_snapshot_or_dispatch(
     assert "_stage_receipt" not in replay.result
     assert len(tools["git"].calls) == 1
     assert len(execution_recorder.get_executions_for_task(task_id)) == 1
+
+
+def test_durable_invocation_exception_is_uncertain_and_never_retried(
+    executor_environment,
+    execution_recorder,
+):
+    executor, _, task_id, tools = executor_environment
+    invocation_id = "stable-invocation-uncertain"
+    tools["list_directory"].error = RuntimeError("tool failed after dispatch")
+
+    first = executor.execute(
+        task_id, "list_directory", {}, invocation_id=invocation_id
+    )
+    second = executor.execute(
+        task_id, "list_directory", {}, invocation_id=invocation_id
+    )
+
+    invocation = execution_recorder.get_invocation(
+        task_id, invocation_id, "list_directory", {}
+    )
+    assert first.status == ToolExecutionStatus.FAILED
+    assert "uncertain" in first.error.lower()
+    assert second.status == ToolExecutionStatus.FAILED
+    assert "automatic replay is blocked" in second.error.lower()
+    assert invocation["status"] == "UNCERTAIN"
+    assert len(tools["list_directory"].calls) == 1
