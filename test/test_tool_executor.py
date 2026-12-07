@@ -855,3 +855,40 @@ def test_durable_approved_invocation_replay_checks_original_approval(
     assert replay.status == ToolExecutionStatus.SUCCEEDED
     assert replay.execution_id == first.execution_id
     assert len(tools["create_file"].calls) == 1
+
+
+def test_durable_git_mutation_replay_does_not_recheck_snapshot_or_dispatch(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approvals, task_id, tools = executor_environment
+    invocation_id = "stable-git-invocation-001"
+    parameters = {"paths": ["file.txt"]}
+
+    pending = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    assert pending.status == ToolExecutionStatus.WAITING_FOR_APPROVAL
+    approvals.approve(pending.approval_id)
+    first = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    assert first.status == ToolExecutionStatus.SUCCEEDED
+    assert len(tools["git"].calls) == 1
+
+    # A changed repository snapshot must not trigger a new approval on replay.
+    tools["git"].snapshot_version += 1
+    replay = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id,
+        replay_only=True,
+    )
+
+    assert replay.status == ToolExecutionStatus.SUCCEEDED
+    assert replay.execution_id == first.execution_id
+    assert replay.result == {
+        "operation": "git_stage",
+        "paths": ["file.txt"],
+        "staged_paths": ["file.txt"],
+    }
+    assert len(tools["git"].calls) == 1
+    assert len(execution_recorder.get_executions_for_task(task_id)) == 1
