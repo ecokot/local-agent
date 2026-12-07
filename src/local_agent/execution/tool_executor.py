@@ -691,10 +691,19 @@ class ToolExecutor:
         approval_id = invocation["approval_id"]
         action_type = invocation["approval_action_type"]
         fingerprint = invocation["approval_fingerprint"]
+        definition = self._tools.get(invocation["action"])
+        if definition is None:
+            raise ExecutionRecorderError(
+                "Invocation approval provenance references an unknown action"
+            )
         if approval_id is None:
-            if action_type is not None or fingerprint is not None:
+            if (
+                definition.requires_approval
+                or action_type is not None
+                or fingerprint is not None
+            ):
                 raise ExecutionRecorderError(
-                    "Invocation approval provenance is incomplete"
+                    "Invocation approval provenance is missing or incomplete"
                 )
             return
         if not isinstance(approval_id, str) or not approval_id:
