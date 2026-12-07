@@ -69,6 +69,7 @@ def main() -> None:
         interface = UserInterface(
             orchestrator=orchestrator,
             approval_manager=approval_manager,
+            execution_recorder=execution_recorder,
         )
 
         interface.run()
