@@ -355,10 +355,6 @@ class UserInterface:
         for index, step in enumerate(plan.steps, start=1):
             print(f"\n{index}. {step.description}")
             print(f"   Действие: {step.action}")
-            print(
-                "   Параметры: "
-                f"{cls._format_safe_value(step.parameters)}"
-            )
 
         print("\nКритерии проверки:")
         for index, criterion in enumerate(
