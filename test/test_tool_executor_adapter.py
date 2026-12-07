@@ -1245,3 +1245,69 @@ def test_in_progress_step_recovers_from_durable_tool_result_without_replay(
         assert state.get_execution_progress(task_id)["status"] == "COMPLETED"
     finally:
         close_environment(environment)
+
+
+def test_revised_plan_preserves_invocation_identity_for_reused_prefix(tmp_path):
+    environment = build_environment(tmp_path)
+    state, _, _, tools, adapter, task_id = environment
+
+    try:
+        criteria = [
+            {
+                "id": "tests",
+                "type": "pytest",
+                "description": "Run the project test suite",
+                "parameters": {},
+            }
+        ]
+        original = Plan(
+            summary="Original plan",
+            verification_criteria=criteria,
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                },
+                {
+                    "description": "List docs",
+                    "action": "list_directory",
+                    "parameters": {"path": "docs", "max_entries": 5},
+                },
+            ],
+        )
+        revised = Plan(
+            summary="Revised plan",
+            verification_criteria=criteria,
+            steps=[
+                original.steps[0],
+                {
+                    "description": "List source",
+                    "action": "list_directory",
+                    "parameters": {"path": "src", "max_entries": 5},
+                },
+            ],
+        )
+
+        adapter.set_plan_approval_context(task_id, "plan-approval-0", 0)
+        first = adapter.execute(task_id, original)
+        assert first.success is True
+        first_identity = first.step_results[0]["invocation_id"]
+
+        adapter.set_plan_approval_context(task_id, "plan-approval-1", 1)
+        second = adapter.execute(task_id, revised)
+
+        assert second.success is True
+        assert second.step_results[0]["invocation_id"] == first_identity
+        assert len(tools["list_directory"].calls) == 3
+        assert tools["list_directory"].calls[0] == {
+            "path": ".", "max_entries": 5
+        }
+        assert tools["list_directory"].calls[1] == {
+            "path": "docs", "max_entries": 5
+        }
+        assert tools["list_directory"].calls[2] == {
+            "path": "src", "max_entries": 5
+        }
+    finally:
+        close_environment(environment)
