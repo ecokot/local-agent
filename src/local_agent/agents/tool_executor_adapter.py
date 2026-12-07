@@ -439,9 +439,9 @@ class ToolExecutorAdapter:
             step = plan.steps[index]
             invocation_id = result.get("invocation_id")
             if not isinstance(invocation_id, str) or not invocation_id:
-                # Completed records from the 10.B format predate invocation IDs.
-                invocation_id = cls._legacy_invocation_identity(
-                    row["task_id"], row["approval_id"], row["revision"], index
+                raise ValueError(
+                    f"completed step {index} is missing invocation identity; "
+                    "legacy progress cannot be replayed automatically"
                 )
             progress.completed_steps.append(
                 _CompletedStep(
@@ -533,7 +533,7 @@ class ToolExecutorAdapter:
             )
         required_fields = {
             "step_index", "description", "action", "parameters",
-            "execution_id", "result",
+            "execution_id", "result", "invocation_id",
         }
         missing_fields = required_fields - result.keys()
         if missing_fields:
@@ -567,10 +567,8 @@ class ToolExecutorAdapter:
             raise ValueError(
                 f"completed step {step_index} result has an invalid execution_id"
             )
-        invocation_id = result.get("invocation_id")
-        if invocation_id is not None and (
-            not isinstance(invocation_id, str) or not invocation_id
-        ):
+        invocation_id = result["invocation_id"]
+        if not isinstance(invocation_id, str) or not invocation_id:
             raise ValueError(
                 f"completed step {step_index} result has an invalid invocation_id"
             )
@@ -758,19 +756,6 @@ class ToolExecutorAdapter:
     ) -> str:
         identity = (
             f"local-agent:{task_id}:{approval_id or 'unapproved'}:"
-            f"{revision}:{step_index}"
-        )
-        return str(uuid5(NAMESPACE_URL, identity))
-
-    @staticmethod
-    def _legacy_invocation_identity(
-            task_id: str,
-            approval_id: str | None,
-            revision: int,
-            step_index: int,
-    ) -> str:
-        identity = (
-            f"local-agent-10b-legacy:{task_id}:{approval_id or 'unapproved'}:"
             f"{revision}:{step_index}"
         )
         return str(uuid5(NAMESPACE_URL, identity))
