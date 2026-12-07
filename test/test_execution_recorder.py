@@ -4,6 +4,12 @@ from pathlib import Path
 
 import pytest
 
+from local_agent.execution import (
+    ExecutionEvent,
+    ExecutionEventType,
+    ExecutionRecorder,
+    ExecutionRecorderError,
+)
 from local_agent.execution.tools.list_directory import (
     DirectoryEntry,
     DirectoryListing,
@@ -14,12 +20,6 @@ from local_agent.execution.verification import (
     VerificationDetails,
     VerificationReport,
     VerificationStatus,
-)
-from local_agent.execution import (
-    ExecutionEvent,
-    ExecutionEventType,
-    ExecutionRecorder,
-    ExecutionRecorderError,
 )
 from local_agent.state_manager import StateManager
 
