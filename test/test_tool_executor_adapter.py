@@ -7,6 +7,7 @@ from local_agent.agents.tool_executor_adapter import ToolExecutorAdapter
 from local_agent.approval_manager import ApprovalManager
 from local_agent.execution.models import ToolExecutionResult, ToolExecutionStatus
 from local_agent.execution.recorder import ExecutionRecorder
+from local_agent.execution.tools.list_directory import DirectoryEntry, DirectoryListing
 from local_agent.execution.tool_executor import ToolExecutor
 from local_agent.execution.verification import (
     CriterionVerificationResult,
@@ -64,9 +65,12 @@ class FakeTool:
     def __init__(self, name):
         self.name = name
         self.calls = []
+        self.result_override = None
 
     def execute(self, **parameters):
         self.calls.append(parameters)
+        if self.result_override is not None:
+            return self.result_override
         return {"tool": self.name, "parameters": parameters}
 
 
@@ -1309,5 +1313,76 @@ def test_revised_plan_preserves_invocation_identity_for_reused_prefix(tmp_path):
         assert tools["list_directory"].calls[2] == {
             "path": "src", "max_entries": 5
         }
+    finally:
+        close_environment(environment)
+
+
+def test_dataclass_tool_result_survives_restart_and_following_step(tmp_path):
+    environment = build_environment(tmp_path)
+    state, _, _, tools, adapter, task_id = environment
+
+    try:
+        listing = DirectoryListing(
+            path=".",
+            entries=(DirectoryEntry(path="src", kind="directory"),),
+            truncated=False,
+        )
+        tools["list_directory"].result_override = listing
+        criteria = [
+            {
+                "id": "tests",
+                "type": "pytest",
+                "description": "Run the project test suite",
+                "parameters": {},
+            }
+        ]
+        first_plan = Plan(
+            summary="Persist typed result",
+            verification_criteria=criteria,
+            steps=[
+                {
+                    "description": "List root",
+                    "action": "list_directory",
+                    "parameters": {"path": ".", "max_entries": 5},
+                }
+            ],
+        )
+        adapter.set_plan_approval_context(task_id, "typed-plan-0", 0)
+        first = adapter.execute(task_id, first_plan)
+        assert first.success is True
+        assert first.step_results[0]["result"] == listing
+
+        revised_plan = Plan(
+            summary="Continue after restart",
+            verification_criteria=criteria,
+            steps=[
+                first_plan.steps[0],
+                {
+                    "description": "List source",
+                    "action": "read_file",
+                    "parameters": {"path": "README.md"},
+                },
+            ],
+        )
+        adapter.clear_progress(task_id)
+        restored_adapter = ToolExecutorAdapter(
+            adapter._tool_executor,
+            state_manager=state,
+        )
+        restored_adapter.set_plan_approval_context(task_id, "typed-plan-1", 1)
+        restored = restored_adapter.execute(task_id, revised_plan)
+
+        assert restored.success is True
+        assert isinstance(restored.step_results[0]["result"], DirectoryListing)
+        assert restored.step_results[0]["result"] == listing
+        assert len(tools["list_directory"].calls) == 1
+        assert len(tools["read_file"].calls) == 1
+        persisted_states = json.loads(
+            state.get_execution_progress(task_id)["steps_json"]
+        )
+        assert (
+            persisted_states[0]["result"]["result"]["$local_agent_result_codec"]
+            == "typed-json-v1"
+        )
     finally:
         close_environment(environment)
