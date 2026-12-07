@@ -107,8 +107,10 @@ class ToolExecutorAdapter:
                 return ExecutionResult(
                     success=False,
                     errors=[
-                        "Persisted in-progress step has no invocation identity; "
-                        "automatic replay is blocked."
+                        (
+                            "Persisted in-progress step has no invocation identity; "
+                            "automatic replay is blocked."
+                        )
                     ],
                     step_results=deepcopy(progress.step_results),
                 )
