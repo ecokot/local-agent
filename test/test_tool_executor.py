@@ -915,3 +915,111 @@ def test_durable_invocation_exception_is_uncertain_and_never_retried(
     assert "automatic replay is blocked" in second.error.lower()
     assert invocation["status"] == "UNCERTAIN"
     assert len(tools["list_directory"].calls) == 1
+
+
+
+def test_replay_of_approved_action_fails_closed_when_provenance_is_missing(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approval_manager, task_id, tools = executor_environment
+    invocation_id = "stable-invocation-missing-approval"
+    parameters = {"path": "provenance.txt", "content": "approved"}
+
+    pending = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    approval_manager.approve(pending.approval_id)
+    first = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    assert first.status == ToolExecutionStatus.SUCCEEDED
+    assert len(tools["create_file"].calls) == 1
+
+    execution_recorder._connection.execute(
+        """
+        UPDATE tool_invocations
+        SET approval_id = NULL,
+            approval_action_type = NULL,
+            approval_fingerprint = NULL
+        WHERE invocation_id = ?
+        """,
+        (invocation_id,),
+    )
+    execution_recorder._connection.commit()
+
+    replay = executor.execute(
+        task_id, "create_file", parameters,
+        invocation_id=invocation_id, replay_only=True,
+    )
+
+    assert replay.status == ToolExecutionStatus.FAILED
+    assert "approval provenance is missing" in replay.error.lower()
+    assert len(tools["create_file"].calls) == 1
+
+
+def test_durable_git_invocation_requires_fresh_approval_after_snapshot_change(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approvals, task_id, tools = executor_environment
+    invocation_id = "stable-git-snapshot-change"
+    parameters = {"paths": ["file.txt"]}
+
+    pending = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    assert pending.status == ToolExecutionStatus.WAITING_FOR_APPROVAL
+    approvals.approve(pending.approval_id)
+
+    # The repository changes after approval but before dispatch.
+    tools["git"].snapshot_version += 1
+    refreshed = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+
+    assert refreshed.status == ToolExecutionStatus.WAITING_FOR_APPROVAL
+    assert refreshed.approval_id != pending.approval_id
+    assert tools["git"].calls == []
+    assert execution_recorder.get_executions_for_task(task_id) == []
+
+
+def test_invocation_identity_isolated_across_tasks_and_steps(
+    executor_environment,
+    state_manager,
+    execution_recorder,
+):
+    executor, _, task_id, tools = executor_environment
+    other_task_id = state_manager.create_task("Second invocation task")
+    parameters = {"path": ".", "max_entries": 5}
+
+    first_step = executor.execute(
+        task_id, "list_directory", parameters,
+        invocation_id="task-one-step-one",
+    )
+    second_step = executor.execute(
+        task_id, "list_directory", parameters,
+        invocation_id="task-one-step-two",
+    )
+    other_task = executor.execute(
+        other_task_id, "list_directory", parameters,
+        invocation_id="task-two-step-one",
+    )
+
+    assert all(
+        result.status == ToolExecutionStatus.SUCCEEDED
+        for result in (first_step, second_step, other_task)
+    )
+    assert len({first_step.execution_id, second_step.execution_id,
+                other_task.execution_id}) == 3
+    assert len(tools["list_directory"].calls) == 3
+
+    cross_task_reuse = executor.execute(
+        other_task_id, "list_directory", parameters,
+        invocation_id="task-one-step-one", replay_only=True,
+    )
+    assert cross_task_reuse.status == ToolExecutionStatus.FAILED
+    assert "different task" in cross_task_reuse.error.lower()
+    assert len(tools["list_directory"].calls) == 3
+    assert len(execution_recorder.get_executions_for_task(task_id)) == 2
+    assert len(execution_recorder.get_executions_for_task(other_task_id)) == 1
