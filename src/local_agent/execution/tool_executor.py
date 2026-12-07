@@ -451,10 +451,6 @@ class ToolExecutor:
         self, task_id: str, tool_name: str, parameters: dict[str, Any],
         *, invocation_id: str | None = None,
     ) -> ToolExecutionResult:
-        if invocation_id is not None:
-            return self._failed(
-                "Durable invocation handling for Git mutations is not yet available."
-            )
         receipt = self._latest_git_stage_receipt(task_id) if tool_name in {
             "git_stage", "git_commit"
         } else None
@@ -551,10 +547,22 @@ class ToolExecutor:
                 )
 
             try:
+                if invocation_id is not None:
+                    self._execution_recorder.prepare_invocation(
+                        task_id, invocation_id, tool_name, parameters,
+                        approval_id=approval.approval_id,
+                        approval_action_type=action_type,
+                        approval_parameters=current_approval_parameters,
+                        git_snapshot=current_snapshot,
+                    )
                 execution_id = self._execution_recorder.start_execution(task_id)
-            except ExecutionRecorderError as error:
+                if invocation_id is not None:
+                    self._execution_recorder.mark_invocation_dispatching(
+                        task_id, invocation_id, tool_name, parameters, execution_id
+                    )
+            except (ExecutionRecorderError, ValueError, TypeError) as error:
                 return self._failed(
-                    f"Could not start execution record. The Git operation was not executed: {error}"
+                    f"Could not durably prepare Git execution; operation was not executed: {error}"
                 )
 
             try:
@@ -562,18 +570,27 @@ class ToolExecutor:
                     tool_name, current_normalized, current_snapshot, current_receipt
                 )
             except GitSnapshotChangedError as error:
+                message = str(error)
                 try:
-                    self._execution_recorder.fail_execution(
-                        execution_id, str(error)
-                    )
+                    if invocation_id is not None:
+                        self._execution_recorder.reset_invocation_after_pre_dispatch_abort(
+                            invocation_id, execution_id, message
+                        )
+                    else:
+                        self._execution_recorder.fail_execution(execution_id, message)
                 except ExecutionRecorderError as recorder_error:
+                    if invocation_id is not None:
+                        try:
+                            self._execution_recorder.mark_invocation_uncertain(
+                                invocation_id, execution_id,
+                                f"Could not record pre-dispatch abort: {recorder_error}",
+                            )
+                        except ExecutionRecorderError:
+                            pass
                     return ToolExecutionResult(
                         status=ToolExecutionStatus.FAILED,
                         execution_id=execution_id,
-                        error=(
-                            "Git snapshot changed before the command, and the "
-                            f"stale execution could not be recorded: {recorder_error}"
-                        ),
+                        error=f"Git snapshot changed before dispatch; recording failed: {recorder_error}",
                     )
                 refreshed_parameters = {
                     "operation": tool_name,
@@ -589,7 +606,7 @@ class ToolExecutor:
                     )
                 except (ValueError, TypeError, RuntimeError, OSError) as approval_error:
                     return self._failed(
-                        "Git snapshot changed before the command; "
+                        "Git snapshot changed before dispatch; "
                         f"new approval could not be requested: {approval_error}"
                     )
                 if refreshed.status == ApprovalStatus.PENDING:
@@ -598,32 +615,46 @@ class ToolExecutor:
                         approval_id=refreshed.approval_id,
                     )
                 return self._failed(
-                    "Git snapshot changed before the command; retry the action "
-                    "to resume against the newly approved snapshot"
+                    "Git snapshot changed before dispatch; retry the action "
+                    "to continue with the newly approved snapshot"
                 )
             except (
                 ValueError, TypeError, OSError, RuntimeError, KeyError,
                 AttributeError, LookupError, ArithmeticError,
             ) as error:
                 try:
-                    self._execution_recorder.fail_execution(execution_id, str(error))
+                    if invocation_id is not None:
+                        self._execution_recorder.mark_invocation_uncertain(
+                            invocation_id, execution_id,
+                            f"Git mutation outcome is uncertain: {error}",
+                        )
+                    else:
+                        self._execution_recorder.fail_execution(execution_id, str(error))
                 except ExecutionRecorderError as recorder_error:
                     return ToolExecutionResult(
                         status=ToolExecutionStatus.FAILED,
                         execution_id=execution_id,
-                        error=f"Git operation failed: {error}. Failure recording also failed: {recorder_error}",
+                        error=f"Git operation outcome is uncertain: {error}; recording failed: {recorder_error}",
                     )
                 return ToolExecutionResult(
                     status=ToolExecutionStatus.FAILED,
                     execution_id=execution_id,
-                    error=str(error),
+                    error=(
+                        f"Git operation outcome is uncertain; automatic replay is blocked: {error}"
+                        if invocation_id is not None else str(error)
+                    ),
                 )
 
             try:
-                self._execution_recorder.finish_execution(
-                    execution_id,
-                    {"tool_name": tool_name, "result": result},
-                )
+                if invocation_id is not None:
+                    self._execution_recorder.finish_invocation(
+                        execution_id, invocation_id, tool_name, result
+                    )
+                else:
+                    self._execution_recorder.finish_execution(
+                        execution_id,
+                        {"tool_name": tool_name, "result": result},
+                    )
             except ExecutionRecorderError as error:
                 return ToolExecutionResult(
                     status=ToolExecutionStatus.FAILED,
