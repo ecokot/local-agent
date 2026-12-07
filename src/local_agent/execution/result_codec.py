@@ -1,9 +1,10 @@
+import math
 from dataclasses import fields, is_dataclass
 from enum import Enum
-import math
 from pathlib import Path
 from typing import Any
 
+from local_agent.execution.tools.git import GitBranch, GitCommit, GitStatus
 from local_agent.execution.tools.create_file import CreateFileResult
 from local_agent.execution.tools.get_diff import GetDiffResult
 from local_agent.execution.tools.list_directory import (
@@ -14,7 +15,6 @@ from local_agent.execution.tools.read_file import ReadFileResult
 from local_agent.execution.tools.run_command import RunCommandResult
 from local_agent.execution.tools.run_tests import RunTestsResult
 from local_agent.execution.tools.write_file import WriteFileResult
-from local_agent.execution.tools.git import GitBranch, GitCommit, GitStatus
 from local_agent.execution.verification import (
     CriterionVerificationResult,
     VerificationDetails,
