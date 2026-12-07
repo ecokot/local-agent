@@ -885,10 +885,7 @@ def test_durable_git_mutation_replay_does_not_recheck_snapshot_or_dispatch(
 
     assert replay.status == ToolExecutionStatus.SUCCEEDED
     assert replay.execution_id == first.execution_id
-    assert replay.result == {
-        "operation": "git_stage",
-        "paths": ["file.txt"],
-        "staged_paths": ["file.txt"],
-    }
+    assert replay.result == first.result
+    assert "_stage_receipt" not in replay.result
     assert len(tools["git"].calls) == 1
     assert len(execution_recorder.get_executions_for_task(task_id)) == 1
