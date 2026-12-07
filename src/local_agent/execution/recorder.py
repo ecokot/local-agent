@@ -353,7 +353,7 @@ class ExecutionRecorder:
                         """,
                         (result_json, timestamp, invocation_id),
                     )
-            except sqlite3.Error as error:
+            except (sqlite3.Error, ExecutionRecorderError) as error:
                 self.mark_invocation_uncertain(
                     invocation_id, execution_id,
                     f"Completion persistence failed: {error}",
