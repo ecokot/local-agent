@@ -768,3 +768,76 @@ def test_corrupt_durable_invocation_result_is_quarantined(
         task_id, invocation_id, "read_file", parameters
     )
     assert invocation["status"] == "UNCERTAIN"
+
+
+
+def test_finish_invocation_projection_failure_recovers_without_duplicates(
+    tmp_path, task_id, monkeypatch,
+):
+    database = tmp_path / "agent.db"
+    traces = tmp_path / "traces"
+    recorder = ExecutionRecorder(database, traces)
+    invocation_id = "invocation-projection-recovery"
+    parameters = {"path": "projection.txt"}
+
+    recorder.prepare_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    execution_id = recorder.start_execution(task_id)
+    recorder.mark_invocation_dispatching(
+        task_id, invocation_id, "read_file", parameters, execution_id
+    )
+
+    def fail_projection():
+        raise ExecutionRecorderError("simulated JSONL projection failure")
+
+    monkeypatch.setattr(recorder, "_write_pending_traces", fail_projection)
+    result = {"content": "durably completed", "metadata": (1, None)}
+    recorder.finish_invocation(
+        execution_id, invocation_id, "read_file", result
+    )
+
+    invocation = recorder.get_invocation(
+        task_id, invocation_id, "read_file", parameters
+    )
+    assert invocation["status"] == "SUCCEEDED"
+    assert recorder.get_status(execution_id) == "SUCCEEDED"
+    pending = recorder._connection.execute(
+        """
+        SELECT COUNT(*) AS count
+        FROM execution_events
+        WHERE execution_id = ? AND trace_written = 0
+        """,
+        (execution_id,),
+    ).fetchone()
+    assert pending["count"] == 1
+
+    # Simulate process termination: do not call close(), which normally flushes
+    # the pending projection as part of orderly shutdown.
+    recorder._connection.close()
+    monkeypatch.undo()
+
+    recovered = ExecutionRecorder(database, traces)
+    try:
+        assert recovered.get_invocation_result(invocation_id) == result
+        events = recovered.get_events(execution_id)
+        finished = [
+            event for event in events
+            if event.event_type == "EXECUTION_FINISHED"
+        ]
+        assert len(finished) == 1
+
+        # A second recovery pass must not append the same event again.
+        recovered._write_pending_traces()
+        trace_path = traces / f"{execution_id}.jsonl"
+        trace_events = [
+            json.loads(line)
+            for line in trace_path.read_text(encoding="utf-8").splitlines()
+        ]
+        assert sum(
+            item["event_id"] == finished[0].event_id
+            for item in trace_events
+        ) == 1
+        assert recovered.get_status(execution_id) == "SUCCEEDED"
+    finally:
+        recovered.close()
