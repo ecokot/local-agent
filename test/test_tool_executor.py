@@ -1,4 +1,5 @@
 
+import json
 from contextlib import nullcontext
 
 import pytest
@@ -956,6 +957,205 @@ def test_replay_of_approved_action_fails_closed_when_provenance_is_missing(
     assert replay.status == ToolExecutionStatus.FAILED
     assert "approval provenance is missing" in replay.error.lower()
     assert len(tools["create_file"].calls) == 1
+
+
+def test_replay_rejects_approval_from_another_action_same_task(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approvals, task_id, tools = executor_environment
+    invocation_id = "stable-invocation-substituted-action"
+    parameters = {"path": "original.txt", "content": "original"}
+
+    pending = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    approvals.approve(pending.approval_id)
+    completed = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    assert completed.status == ToolExecutionStatus.SUCCEEDED
+
+    substituted = approvals.request_approval(
+        task_id=task_id, action_type="WRITE_FILE", parameters=parameters
+    )
+    approvals.approve(substituted.approval_id)
+    approval_json, _ = approvals._serialize_parameters(substituted.parameters)
+
+    execution_recorder._connection.execute(
+        """
+        UPDATE tool_invocations
+        SET approval_id = ?, approval_action_type = ?,
+            approval_parameters_json = ?, approval_fingerprint = ?,
+            git_snapshot_json = NULL
+        WHERE invocation_id = ?
+        """,
+        (substituted.approval_id, "WRITE_FILE", approval_json,
+         substituted.parameters_hash, invocation_id),
+    )
+    execution_recorder._connection.commit()
+
+    replay = executor.execute(
+        task_id, "create_file", parameters,
+        invocation_id=invocation_id, replay_only=True,
+    )
+    assert replay.status == ToolExecutionStatus.FAILED
+    assert "action type" in replay.error.lower()
+    assert len(tools["create_file"].calls) == 1
+
+
+def test_replay_rejects_approval_for_different_parameters_same_action(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approvals, task_id, tools = executor_environment
+    invocation_id = "stable-invocation-substituted-parameters"
+    parameters = {"path": "original.txt", "content": "original"}
+
+    pending = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    approvals.approve(pending.approval_id)
+    completed = executor.execute(
+        task_id, "create_file", parameters, invocation_id=invocation_id
+    )
+    assert completed.status == ToolExecutionStatus.SUCCEEDED
+
+    substituted = approvals.request_approval(
+        task_id=task_id,
+        action_type="CREATE_FILE",
+        parameters={"path": "different.txt", "content": "different"},
+    )
+    approvals.approve(substituted.approval_id)
+    approval_json, _ = approvals._serialize_parameters(substituted.parameters)
+
+    execution_recorder._connection.execute(
+        """
+        UPDATE tool_invocations
+        SET approval_id = ?, approval_action_type = ?,
+            approval_parameters_json = ?, approval_fingerprint = ?
+        WHERE invocation_id = ?
+        """,
+        (substituted.approval_id, "CREATE_FILE", approval_json,
+         substituted.parameters_hash, invocation_id),
+    )
+    execution_recorder._connection.commit()
+
+    replay = executor.execute(
+        task_id, "create_file", parameters,
+        invocation_id=invocation_id, replay_only=True,
+    )
+    assert replay.status == ToolExecutionStatus.FAILED
+    assert "approved parameters" in replay.error.lower()
+    assert len(tools["create_file"].calls) == 1
+
+
+def test_git_replay_rejects_substituted_approved_parameters(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approvals, task_id, tools = executor_environment
+    invocation_id = "stable-git-substituted-parameters"
+    parameters = {"paths": ["file.txt"]}
+
+    pending = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    approvals.approve(pending.approval_id)
+    completed = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    assert completed.status == ToolExecutionStatus.SUCCEEDED
+
+    original = execution_recorder.get_invocation(
+        task_id, invocation_id, "git_stage", parameters
+    )
+    original_snapshot = json.loads(original["git_snapshot_json"])
+    substituted_payload = {
+        "operation": "git_stage",
+        "parameters": {"paths": ["other.txt"]},
+        "snapshot": original_snapshot,
+        "previous_stage_receipt": None,
+    }
+    substituted = approvals.request_approval(
+        task_id=task_id, action_type="GIT_STAGE", parameters=substituted_payload
+    )
+    approvals.approve(substituted.approval_id)
+    approval_json, _ = approvals._serialize_parameters(substituted.parameters)
+
+    execution_recorder._connection.execute(
+        """
+        UPDATE tool_invocations
+        SET approval_id = ?, approval_action_type = ?,
+            approval_parameters_json = ?, approval_fingerprint = ?
+        WHERE invocation_id = ?
+        """,
+        (substituted.approval_id, "GIT_STAGE", approval_json,
+         substituted.parameters_hash, invocation_id),
+    )
+    execution_recorder._connection.commit()
+
+    replay = executor.execute(
+        task_id, "git_stage", parameters,
+        invocation_id=invocation_id, replay_only=True,
+    )
+    assert replay.status == ToolExecutionStatus.FAILED
+    assert "approved parameters" in replay.error.lower()
+    assert len(tools["git"].calls) == 1
+
+
+def test_git_replay_rejects_approval_for_different_dispatch_snapshot(
+    executor_environment,
+    execution_recorder,
+):
+    executor, approvals, task_id, tools = executor_environment
+    invocation_id = "stable-git-substituted-snapshot"
+    parameters = {"paths": ["file.txt"]}
+
+    pending = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    approvals.approve(pending.approval_id)
+    completed = executor.execute(
+        task_id, "git_stage", parameters, invocation_id=invocation_id
+    )
+    assert completed.status == ToolExecutionStatus.SUCCEEDED
+
+    original = execution_recorder.get_invocation(
+        task_id, invocation_id, "git_stage", parameters
+    )
+    substituted_payload = {
+        "operation": "git_stage",
+        "parameters": {"paths": ["file.txt"]},
+        "snapshot": {"version": 999},
+        "previous_stage_receipt": None,
+    }
+    substituted = approvals.request_approval(
+        task_id=task_id, action_type="GIT_STAGE", parameters=substituted_payload
+    )
+    approvals.approve(substituted.approval_id)
+    approval_json, _ = approvals._serialize_parameters(substituted.parameters)
+
+    execution_recorder._connection.execute(
+        """
+        UPDATE tool_invocations
+        SET approval_id = ?, approval_action_type = ?,
+            approval_parameters_json = ?, approval_fingerprint = ?
+        WHERE invocation_id = ?
+        """,
+        (substituted.approval_id, "GIT_STAGE", approval_json,
+         substituted.parameters_hash, invocation_id),
+    )
+    execution_recorder._connection.commit()
+
+    replay = executor.execute(
+        task_id, "git_stage", parameters,
+        invocation_id=invocation_id, replay_only=True,
+    )
+    assert replay.status == ToolExecutionStatus.FAILED
+    assert "dispatch snapshot" in replay.error.lower()
+    assert json.loads(original["git_snapshot_json"]) != substituted_payload["snapshot"]
+    assert len(tools["git"].calls) == 1
 
 
 def test_durable_git_invocation_requires_fresh_approval_after_snapshot_change(
