@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+import local_agent
 
 from local_agent.models.agent import ExecutionResult
 from local_agent.models.execution import Execution, ExecutionStatus
@@ -445,6 +446,110 @@ def test_task_details_show_review_progress_and_safe_execution_errors(
     assert "EXECUTION_FAILED" in output
     assert "must-not-be-shown" not in output
     assert "steps_json" not in output
+
+
+
+def patch_application_startup(monkeypatch, recovery_fails=False):
+    events = []
+    recorder_instance = object()
+
+    class FakePath:
+        def __init__(self, *parts):
+            self.parts = parts
+
+        def resolve(self):
+            return self
+
+        @property
+        def parents(self):
+            return [self, self, self]
+
+        def __truediv__(self, part):
+            return FakePath(*self.parts, part)
+
+        def mkdir(self, *args, **kwargs):
+            return None
+
+    class FakeStateManager:
+        connection = object()
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+    class FakeApprovalManager:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+    class FakeExecutionRecorder:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return recorder_instance
+
+        def __exit__(self, *args):
+            return None
+
+    class FakeRecoveryManager:
+        def __init__(self, **kwargs):
+            pass
+
+        def recover(self):
+            events.append("recovery")
+            if recovery_fails:
+                raise RuntimeError("recovery failed")
+            return SimpleNamespace(unresolved_tasks=[])
+
+    class FakeUserInterface:
+        def __init__(self, **kwargs):
+            events.append("ui-created")
+            assert kwargs["execution_recorder"] is recorder_instance
+
+        def run(self):
+            events.append("ui-run")
+
+    monkeypatch.setattr(local_agent, "Path", FakePath)
+    monkeypatch.setattr(local_agent, "StateManager", FakeStateManager)
+    monkeypatch.setattr(local_agent, "ApprovalManager", FakeApprovalManager)
+    monkeypatch.setattr(local_agent, "ExecutionRecorder", FakeExecutionRecorder)
+    monkeypatch.setattr(local_agent, "RecoveryManager", FakeRecoveryManager)
+    monkeypatch.setattr(local_agent, "get_stub_agents", lambda: (object(), object(), object()))
+    monkeypatch.setattr(local_agent, "Workspace", lambda *args, **kwargs: object())
+    monkeypatch.setattr(local_agent, "ExecutionBackend", lambda *args, **kwargs: object())
+    monkeypatch.setattr(local_agent, "RunCommandTool", lambda *args, **kwargs: object())
+    monkeypatch.setattr(local_agent, "RunTestsTool", lambda *args, **kwargs: object())
+    monkeypatch.setattr(local_agent, "VerificationExecutor", lambda *args, **kwargs: object())
+    monkeypatch.setattr(local_agent, "Orchestrator", lambda *args, **kwargs: object())
+    monkeypatch.setattr(local_agent, "UserInterface", FakeUserInterface)
+    return events
+
+
+@pytest.mark.parametrize("recovery_fails", [False, True])
+def test_startup_recovery_precedes_ui_and_blocks_ui_on_error(
+    monkeypatch,
+    recovery_fails,
+) -> None:
+    events = patch_application_startup(monkeypatch, recovery_fails)
+
+    if recovery_fails:
+        with pytest.raises(RuntimeError, match="recovery failed"):
+            local_agent.main()
+        assert events == ["recovery"]
+    else:
+        local_agent.main()
+        assert events == ["recovery", "ui-created", "ui-run"]
 
 
 def test_invalid_and_unknown_task_ids_are_handled(monkeypatch, capsys) -> None:
