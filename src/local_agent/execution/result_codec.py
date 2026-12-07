@@ -14,6 +14,7 @@ from local_agent.execution.tools.read_file import ReadFileResult
 from local_agent.execution.tools.run_command import RunCommandResult
 from local_agent.execution.tools.run_tests import RunTestsResult
 from local_agent.execution.tools.write_file import WriteFileResult
+from local_agent.execution.tools.git import GitBranch, GitCommit, GitStatus
 from local_agent.execution.verification import (
     CriterionVerificationResult,
     VerificationDetails,
@@ -33,6 +34,9 @@ _ALLOWED_DATACLASSES = {
         RunCommandResult,
         RunTestsResult,
         WriteFileResult,
+        GitBranch,
+        GitCommit,
+        GitStatus,
         CriterionVerificationResult,
         VerificationDetails,
         VerificationReport,
@@ -79,14 +83,7 @@ def decode_result(payload: str) -> Any:
 
 
 def _encode(value: Any) -> Any:
-    if value is None or isinstance(value, (str, bool, int)):
-        return value
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ResultCodecError("Non-finite floats are not supported")
-        return value
-    if isinstance(value, Path):
-        return {"$type": "path", "value": str(value)}
+    # StrEnum and IntEnum must be handled before their primitive base classes.
     if isinstance(value, Enum):
         type_name = type(value).__module__ + "." + type(value).__qualname__
         if type_name not in _ALLOWED_ENUMS:
@@ -96,6 +93,14 @@ def _encode(value: Any) -> Any:
             "class": type_name,
             "value": _encode(value.value),
         }
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ResultCodecError("Non-finite floats are not supported")
+        return value
+    if isinstance(value, Path):
+        return {"$type": "path", "value": str(value)}
     if is_dataclass(value) and not isinstance(value, type):
         type_name = type(value).__module__ + "." + type(value).__qualname__
         if type_name not in _ALLOWED_DATACLASSES:
