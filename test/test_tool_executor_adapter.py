@@ -7,8 +7,8 @@ from local_agent.agents.tool_executor_adapter import ToolExecutorAdapter
 from local_agent.approval_manager import ApprovalManager
 from local_agent.execution.models import ToolExecutionResult, ToolExecutionStatus
 from local_agent.execution.recorder import ExecutionRecorder
-from local_agent.execution.tools.list_directory import DirectoryEntry, DirectoryListing
 from local_agent.execution.tool_executor import ToolExecutor
+from local_agent.execution.tools.list_directory import DirectoryEntry, DirectoryListing
 from local_agent.execution.verification import (
     CriterionVerificationResult,
     VerificationDetails,
@@ -1253,7 +1253,7 @@ def test_in_progress_step_recovers_from_durable_tool_result_without_replay(
 
 def test_revised_plan_preserves_invocation_identity_for_reused_prefix(tmp_path):
     environment = build_environment(tmp_path)
-    state, _, _, tools, adapter, task_id = environment
+    _state, _, _, tools, adapter, task_id = environment
 
     try:
         criteria = [
