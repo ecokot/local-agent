@@ -1,5 +1,6 @@
 import json
 import re
+import sqlite3
 import uuid
 from typing import Any
 
@@ -66,7 +67,7 @@ class UserInterface:
     def _show_tasks(self) -> None:
         try:
             tasks = self.orchestrator.state_manager.get_tasks()
-        except Exception as exc:
+        except sqlite3.Error as exc:
             print(f"Не удалось получить список задач: {exc}")
             return
 
@@ -100,7 +101,7 @@ class UserInterface:
         except ValueError:
             print(f"Задача с ID {task_id} не найдена.")
             return
-        except Exception as exc:
+        except sqlite3.Error as exc:
             print(f"Не удалось прочитать задачу: {exc}")
             return
 
@@ -332,7 +333,7 @@ class UserInterface:
                 f"статус: {check.status.value}"
             )
             if check.diagnostic:
-                print("      Диагностика: доступна")
+                print(f"      Диагностика: {check.diagnostic}")
 
         print(
             "Обязательные проверки: "
