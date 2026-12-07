@@ -356,6 +356,66 @@ class ExecutionRecorder:
                 ) from error
             self._write_pending_traces()
 
+    def reset_invocation_after_pre_dispatch_abort(
+            self,
+            invocation_id: str,
+            execution_id: str,
+            error: str,
+    ) -> None:
+        """Return a dispatching invocation to PREPARED only when no tool command ran."""
+        timestamp = datetime.now(UTC).isoformat()
+        event = ExecutionEvent.create(
+            execution_id,
+            ExecutionEventType.EXECUTION_FAILED,
+            {"error": error, "invocation_id": invocation_id,
+             "outcome": "NOT_DISPATCHED"},
+        )
+        with self._lock:
+            try:
+                with self._connection:
+                    invocation = self._connection.execute(
+                        "SELECT status, execution_id FROM tool_invocations WHERE invocation_id = ?",
+                        (invocation_id,),
+                    ).fetchone()
+                    execution = self._connection.execute(
+                        "SELECT status FROM executions WHERE execution_id = ?",
+                        (execution_id,),
+                    ).fetchone()
+                    if (
+                        invocation is None
+                        or invocation["status"] != "DISPATCHING"
+                        or invocation["execution_id"] != execution_id
+                        or execution is None
+                        or execution["status"] != "RUNNING"
+                    ):
+                        raise ExecutionRecorderError(
+                            "Cannot reset invocation after an unproven pre-dispatch abort"
+                        )
+                    self._connection.execute(
+                        """INSERT INTO execution_events (
+                            event_id, execution_id, event_type, timestamp, data
+                        ) VALUES (?, ?, ?, ?, ?)""",
+                        (event.event_id, execution_id, event.event_type,
+                         event.timestamp, json.dumps(event.data, ensure_ascii=False)),
+                    )
+                    self._connection.execute(
+                        "UPDATE executions SET status = 'FAILED', finished_at = ? WHERE execution_id = ?",
+                        (timestamp, execution_id),
+                    )
+                    self._connection.execute(
+                        """UPDATE tool_invocations
+                        SET status = 'PREPARED', execution_id = NULL, result_json = NULL,
+                            error = ?, updated_at = ?
+                        WHERE invocation_id = ? AND status = 'DISPATCHING'
+                          AND execution_id = ?""",
+                        (error, timestamp, invocation_id, execution_id),
+                    )
+            except sqlite3.Error as db_error:
+                raise ExecutionRecorderError(
+                    f"Could not reset pre-dispatch invocation: {db_error}"
+                ) from db_error
+            self._write_pending_traces()
+
     def mark_invocation_uncertain(
             self,
             invocation_id: str,
