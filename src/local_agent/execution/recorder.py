@@ -364,7 +364,13 @@ class ExecutionRecorder:
                 raise ExecutionRecorderError(
                     f"Could not atomically finish invocation: {error}"
                 ) from error
-            self._write_pending_traces()
+            # SQLite is the source of truth. A failed JSONL projection must
+            # not turn a durably completed invocation into a failed plan step;
+            # the pending projection is retried by recorder startup/recovery.
+            try:
+                self._write_pending_traces()
+            except ExecutionRecorderError:
+                pass
 
     def reset_invocation_after_pre_dispatch_abort(
             self,
