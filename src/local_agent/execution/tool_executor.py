@@ -204,6 +204,7 @@ class ToolExecutor:
             parameters: dict[str, Any],
             *,
             invocation_id: str | None = None,
+            replay_only: bool = False,
     ) -> ToolExecutionResult:
         if not isinstance(task_id, str) or not task_id.strip():
             return self._failed("Task ID must be a non-empty string")
@@ -217,6 +218,10 @@ class ToolExecutor:
                 existing = self._execution_recorder.get_invocation(
                     task_id, invocation_id, tool_name, parameters
                 )
+                if existing is None and replay_only:
+                    return self._failed(
+                        "No durable invocation record proves that dispatch completed; replay is blocked."
+                    )
                 if existing is not None:
                     if existing["status"] == "SUCCEEDED":
                         self._validate_invocation_approval(existing, task_id)
@@ -235,7 +240,7 @@ class ToolExecutor:
                         return self._failed(
                             f"Invocation cannot be replayed from state {existing['status']}"
                         )
-                else:
+                elif not replay_only:
                     self._execution_recorder.prepare_invocation(
                         task_id, invocation_id, tool_name, parameters
                     )
@@ -264,7 +269,8 @@ class ToolExecutor:
             "git_create_and_switch_branch", "git_stage", "git_commit"
         }:
             return self._execute_git_mutation(
-                task_id, tool_name, parameters, invocation_id=invocation_id
+                task_id, tool_name, parameters, invocation_id=invocation_id,
+                replay_only=replay_only,
             )
 
         validation_error = self._validate_git_parameters(
@@ -434,9 +440,13 @@ class ToolExecutor:
 
     def _execute_git_mutation(
         self, task_id: str, tool_name: str, parameters: dict[str, Any],
-        *, invocation_id: str | None = None,
+        *, invocation_id: str | None = None, replay_only: bool = False,
     ) -> ToolExecutionResult:
         if invocation_id is not None:
+            if replay_only:
+                return self._failed(
+                    "No durable completed Git invocation was found; replay is blocked."
+                )
             return self._failed(
                 "Durable invocation handling for Git mutations is not yet available."
             )
