@@ -44,6 +44,9 @@ class FakeGitTool:
     def mutation_lock(self):
         return nullcontext()
 
+    def _normalize_mutation_parameters(self, operation, parameters):
+        return dict(parameters)
+
     def prepare_mutation(self, operation, parameters, previous_stage_receipt=None):
         return dict(parameters), {"version": self.snapshot_version}
 
