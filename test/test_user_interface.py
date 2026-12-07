@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+
 import local_agent
 
 from local_agent.models.agent import ExecutionResult
