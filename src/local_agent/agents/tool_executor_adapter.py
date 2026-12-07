@@ -395,6 +395,15 @@ class ToolExecutorAdapter:
             step_states: list[dict[str, Any]],
     ) -> None:
         snapshot = progress.plan.model_dump(mode="json")
+        persisted_states = deepcopy(step_states)
+        for state in persisted_states:
+            if state.get("status") != "COMPLETED":
+                continue
+            completed = state.get("result")
+            if isinstance(completed, dict) and "result" in completed:
+                completed["result"] = self._encode_persisted_result(
+                    completed["result"]
+                )
         self._state_manager.save_execution_progress(
             task_id,
             {
@@ -403,7 +412,7 @@ class ToolExecutorAdapter:
                 "plan_json": self._canonical_json(snapshot),
                 "plan_hash": self._plan_hash(progress.plan),
                 "next_step": progress.next_step,
-                "steps_json": self._canonical_json(step_states),
+                "steps_json": self._canonical_json(persisted_states),
                 "status": status,
                 "pending_approval_id": pending_approval_id,
             },
@@ -421,7 +430,10 @@ class ToolExecutorAdapter:
             state = states[index]
             if state["status"] != "COMPLETED":
                 raise ValueError("completed prefix contains a non-completed step")
-            result = state["result"]
+            result = deepcopy(state["result"])
+            result["result"] = cls._decode_persisted_result(
+                result["result"]
+            )
             step = plan.steps[index]
             invocation_id = result.get("invocation_id")
             if not isinstance(invocation_id, str) or not invocation_id:
@@ -560,6 +572,30 @@ class ToolExecutorAdapter:
             raise ValueError(
                 f"completed step {step_index} result has an invalid invocation_id"
             )
+        ToolExecutorAdapter._decode_persisted_result(result["result"])
+
+    @staticmethod
+    def _encode_persisted_result(value: Any) -> dict[str, str]:
+        from local_agent.execution.result_codec import encode_result
+
+        return {
+            "$local_agent_result_codec": "typed-json-v1",
+            "payload": encode_result(value),
+        }
+
+    @staticmethod
+    def _decode_persisted_result(value: Any) -> Any:
+        if (
+            not isinstance(value, dict)
+            or set(value) != {"$local_agent_result_codec", "payload"}
+        ):
+            # Backward compatibility with JSON-native results persisted by 10.B.
+            return value
+        if value["$local_agent_result_codec"] != "typed-json-v1":
+            raise ValueError("unknown persisted tool result codec")
+        from local_agent.execution.result_codec import decode_result
+
+        return decode_result(value["payload"])
 
     @staticmethod
     def _not_started_state(step: PlanStep) -> dict[str, Any]:
