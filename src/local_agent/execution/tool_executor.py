@@ -633,10 +633,7 @@ class ToolExecutor:
                     "Git snapshot changed before dispatch; retry the action "
                     "to continue with the newly approved snapshot"
                 )
-            except (
-                ValueError, TypeError, OSError, RuntimeError, KeyError,
-                AttributeError, LookupError, ArithmeticError,
-            ) as error:
+            except Exception as error:
                 try:
                     if invocation_id is not None:
                         self._execution_recorder.mark_invocation_uncertain(
