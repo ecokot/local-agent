@@ -292,10 +292,46 @@ class RecoveryManager:
                 continue
 
             if progress is None:
-                unresolved_tasks.append(UnresolvedTask(
-                    task_id, task.status,
-                    "Task is RUNNING but has no durable plan progress.",
-                ))
+                try:
+                    executions = self.execution_recorder.get_executions_for_task(task_id)
+                except (ValueError, KeyError, TypeError) as exc:
+                    raise RecoveryError(
+                        f"Task {task_id} has invalid execution records: {exc}"
+                    ) from exc
+                if not executions:
+                    unresolved_tasks.append(UnresolvedTask(
+                        task_id, task.status,
+                        "Task is RUNNING but has no recorded executions; its outcome cannot be inferred.",
+                    ))
+                    continue
+                for index, execution in enumerate(executions):
+                    try:
+                        self._validate_execution(
+                            execution,
+                            is_latest=index == len(executions) - 1,
+                        )
+                    except RecoveryError as exc:
+                        raise RecoveryError(f"Task {task_id}: {exc}") from exc
+                    except (ValueError, KeyError, TypeError) as exc:
+                        raise RecoveryError(
+                            f"Task {task_id} has invalid execution {execution.execution_id}: {exc}"
+                        ) from exc
+                latest_execution = executions[-1]
+                if latest_execution.status == ExecutionStatus.SUCCEEDED:
+                    try:
+                        self.state_manager.transition(task_id, TaskStatus.SUCCEEDED)
+                    except ValueError as exc:
+                        raise RecoveryError(
+                            f"Could not recover task {task_id}: {exc}"
+                        ) from exc
+                    recovered_task_ids.append(task_id)
+                    continue
+                reason = (
+                    "The latest execution is FAILED; a failed attempt does not prove that the task itself is terminal."
+                    if latest_execution.status == ExecutionStatus.FAILED
+                    else "The latest execution is still RUNNING; its external effect may be incomplete or uncertain."
+                )
+                unresolved_tasks.append(UnresolvedTask(task_id, task.status, reason))
                 continue
 
             try:
