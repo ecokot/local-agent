@@ -1,5 +1,3 @@
-import math
-
 import pytest
 
 from local_agent.model_config import (
