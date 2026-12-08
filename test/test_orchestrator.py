@@ -657,13 +657,30 @@ def _persist_progress_for_continuation(
         separators=(",", ":"),
     )
     plan_hash = hashlib.sha256(plan_json.encode("utf-8")).hexdigest()
+    step = plan.steps[0]
+    signature = [
+        step.action,
+        json.dumps(
+            step.parameters, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"),
+        ),
+    ]
     state_manager.save_execution_progress(task_id, {
         "approval_id": approval.approval_id,
         "revision": approval.parameters["revision"],
         "plan_json": plan_json,
         "plan_hash": plan_hash,
         "next_step": 0,
-        "steps_json": "[]",
+        "steps_json": json.dumps([{
+            "status": (
+                "WAITING_FOR_APPROVAL" if status == "WAITING_FOR_APPROVAL"
+                else "IN_PROGRESS" if status == "IN_PROGRESS"
+                else "NOT_STARTED"
+            ),
+            "signature": signature,
+            "invocation_id": "test-invocation",
+            "result": None,
+        }]),
         "status": status,
         "pending_approval_id": pending_approval_id,
     })
