@@ -339,11 +339,10 @@ class UserInterface:
                 continue
 
             if isinstance(result, ReviewResult):
-                task_status = self.orchestrator.state_manager.get_state(
-                    result_task_id := self.approval_manager.get_approval(
-                        approval_id
-                    ).task_id
-                )
+                task_id = self.approval_manager.get_approval(
+                    approval_id
+                ).task_id
+                task_status = self.orchestrator.state_manager.get_state(task_id)
                 print(
                     "\nРешение Reviewer: "
                     f"{'одобрено' if result.approved else 'не одобрено'}"
