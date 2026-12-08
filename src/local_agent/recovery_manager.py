@@ -390,10 +390,8 @@ class RecoveryManager:
                         raise RecoveryError(f"Task {task_id}: {exc}") from exc
                     except (ValueError, KeyError, TypeError) as exc:
                         raise RecoveryError(
-                            (
-                                f"Task {task_id} has invalid execution "
-                                f"{execution.execution_id}: {exc}"
-                            )
+                            f"Task {task_id} has invalid execution "
+                            f"{execution.execution_id}: {exc}"
                         ) from exc
                 latest_execution = executions[-1]
                 if latest_execution.status == ExecutionStatus.SUCCEEDED:
