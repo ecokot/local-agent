@@ -133,6 +133,14 @@ class RecoveryManager:
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
+    @staticmethod
+    def _approval_hash_matches(approval) -> bool:
+        try:
+            _, digest = ApprovalManager._serialize_parameters(approval.parameters)
+        except (TypeError, ValueError):
+            return False
+        return digest == approval.parameters_hash
+
     def _validate_plan_provenance(self, task_id: str, progress) -> None:
         approval_id = progress["approval_id"]
         if not isinstance(approval_id, str) or not approval_id:
@@ -141,14 +149,12 @@ class RecoveryManager:
             approval = self.approval_manager.get_approval(approval_id)
         except (KeyError, ValueError) as exc:
             raise RecoveryError("source plan approval does not exist") from exc
-        _, approval_hash = ApprovalManager._serialize_parameters(
-            approval.parameters
-        )
+        approval_hash_matches = self._approval_hash_matches(approval)
         if (
             approval.task_id != task_id
             or approval.action_type != "PLAN_APPROVAL"
             or approval.status != ApprovalStatus.APPROVED
-            or approval_hash != approval.parameters_hash
+            or not approval_hash_matches
         ):
             raise RecoveryError("source plan approval provenance is invalid")
         revision = progress["revision"]
@@ -203,9 +209,7 @@ class RecoveryManager:
                         and pending_approvals[0].task_id == task_id
                         and pending_approvals[0].action_type == "PLAN_APPROVAL"
                         and pending_approvals[0].parameters.get("revision") == 0
-                        and ApprovalManager._serialize_parameters(
-                            pending_approvals[0].parameters
-                        )[1] == pending_approvals[0].parameters_hash
+                        and self._approval_hash_matches(pending_approvals[0])
                     )
                     if valid_initial_plan:
                         try:
@@ -267,9 +271,7 @@ class RecoveryManager:
                         and len(pending_approvals) == 1
                         and pending_action.task_id == task_id
                         and pending_action.action_type != "PLAN_APPROVAL"
-                        and ApprovalManager._serialize_parameters(
-                            pending_action.parameters
-                        )[1] == pending_action.parameters_hash
+                        and self._approval_hash_matches(pending_action)
                     ):
                         try:
                             self._validate_plan_provenance(task_id, progress)
@@ -405,9 +407,7 @@ class RecoveryManager:
                     or pending_action.task_id != task_id
                     or pending_action.status != ApprovalStatus.APPROVED
                     or pending_action.action_type == "PLAN_APPROVAL"
-                    or ApprovalManager._serialize_parameters(
-                        pending_action.parameters
-                    )[1] != pending_action.parameters_hash
+                    or not self._approval_hash_matches(pending_action)
                 ):
                     unresolved_tasks.append(UnresolvedTask(
                         task_id, task.status,
