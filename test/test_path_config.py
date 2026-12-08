@@ -45,9 +45,9 @@ def test_loads_and_normalizes_absolute_paths(tmp_path):
         tmp_path,
         f"""
 [paths]
-database_path = "{database}"
-trace_directory = "{traces}"
-workspace_path = "{workspace}"
+database_path = "{database.as_posix()}"
+trace_directory = "{traces.as_posix()}"
+workspace_path = "{workspace.as_posix()}"
 """,
     )
 
