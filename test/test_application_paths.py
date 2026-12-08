@@ -25,7 +25,9 @@ def test_build_orchestrator_shares_selected_workspace_with_execution_and_verific
     monkeypatch.setattr(
         local_agent,
         "ExecutionBackend",
-        lambda *, workspace: SimpleNamespace(workspace=workspace),
+        lambda *, workspace: captured.update(
+            backend=SimpleNamespace(workspace=workspace)
+        ) or captured["backend"],
     )
     monkeypatch.setattr(
         local_agent,
@@ -90,4 +92,7 @@ def test_build_orchestrator_shares_selected_workspace_with_execution_and_verific
         "GitTool",
     ):
         assert captured[name] is selected_workspace
-    assert captured["tool_executor"]["run_command"].backend.workspace is selected_workspace
+    assert (
+        captured["tool_executor"]["run_command"].backend.workspace
+        is selected_workspace
+    )
