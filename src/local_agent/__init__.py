@@ -1,6 +1,6 @@
 import argparse
-from pathlib import Path
 from collections.abc import Sequence
+from pathlib import Path
 
 from local_agent.agents.model_planner import ModelPlanner
 from local_agent.agents.model_reviewer import ModelReviewer
