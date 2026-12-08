@@ -269,6 +269,12 @@ class Orchestrator:
                 or saved_progress.get("plan_hash") != expected_hash
             ):
                 raise ValueError("Source approved plan does not match durable snapshot")
+            from local_agent.agents.tool_executor_adapter import ToolExecutorAdapter
+
+            states = json.loads(saved_progress["steps_json"])
+            ToolExecutorAdapter._validate_persisted_state(
+                saved_progress, stored_plan, states
+            )
             return approval
 
         if task.status == TaskStatus.WAITING_FOR_APPROVAL:
