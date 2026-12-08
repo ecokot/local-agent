@@ -6,6 +6,7 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from local_agent.execution.models import ToolExecutionStatus
+from local_agent.execution.recorder import ExecutionRecorderError
 from local_agent.execution.tool_executor import ToolExecutor
 from local_agent.models.agent import ExecutionResult
 from local_agent.models.plan import Plan, PlanStep
@@ -85,6 +86,36 @@ class ToolExecutorAdapter:
 
         record = self._state_manager.get_execution_progress(task_id)
         step_states = json.loads(record["steps_json"])
+
+        if record["status"] == "WAITING_FOR_APPROVAL":
+            step_index = progress.next_step
+            step = progress.plan.steps[step_index]
+            invocation_id = step_states[step_index].get("invocation_id")
+            if not isinstance(invocation_id, str) or not invocation_id:
+                return ExecutionResult(
+                    success=False,
+                    errors=[
+                        "Pending action has no invocation identity; dispatch is blocked."
+                    ],
+                    step_results=deepcopy(progress.step_results),
+                )
+            try:
+                invocation = self._tool_executor.get_invocation(
+                    task_id, invocation_id, step.action, step.parameters
+                )
+            except (ExecutionRecorderError, ValueError, TypeError):
+                invocation = None
+            if invocation is None or invocation["status"] != "PREPARED":
+                return ExecutionResult(
+                    success=False,
+                    errors=[
+                        (
+                            "Pending action has no matching prepared invocation; "
+                            "dispatch is blocked."
+                        )
+                    ],
+                    step_results=deepcopy(progress.step_results),
+                )
 
         if record["status"] == "COMPLETED":
             return ExecutionResult(
