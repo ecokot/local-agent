@@ -243,14 +243,14 @@ class UserInterface:
             if decision == "n":
                 try:
                     self.orchestrator.reject_plan(plan_approval.approval_id)
-                except Exception:
+                except (KeyError, ValueError, RuntimeError, sqlite3.Error):
                     print("Не удалось отклонить план; состояние задачи не подтверждено.")
                     return
                 print("План отклонён. Задача отменена.")
                 return
             try:
                 self.approval_manager.approve(plan_approval.approval_id)
-            except Exception:
+            except (KeyError, ValueError, RuntimeError, sqlite3.Error):
                 print(
                     "Не удалось применить решение по плану; "
                     "выполнение не запускалось."
@@ -270,7 +270,7 @@ class UserInterface:
                 try:
                     self.approval_manager.reject(action.approval_id)
                     self.orchestrator.clear_execution_progress(task_id)
-                except Exception:
+                except (KeyError, ValueError, RuntimeError, sqlite3.Error):
                     print("Не удалось отклонить действие; состояние задачи не подтверждено.")
                     return
                 print("Действие отклонено. Задача завершена с ошибкой.")
@@ -279,14 +279,14 @@ class UserInterface:
                 try:
                     self.approval_manager.cancel(action.approval_id)
                     self.orchestrator.clear_execution_progress(task_id)
-                except Exception:
+                except (KeyError, ValueError, RuntimeError, sqlite3.Error):
                     print("Не удалось отменить действие; состояние задачи не подтверждено.")
                     return
                 print("Действие отменено. Задача отменена.")
                 return
             try:
                 self.approval_manager.approve(action.approval_id)
-            except Exception:
+            except (KeyError, ValueError, RuntimeError, sqlite3.Error):
                 print(
                     "Не удалось применить решение по действию; "
                     "выполнение не запускалось."
@@ -318,7 +318,7 @@ class UserInterface:
         while True:
             try:
                 result = self.orchestrator.execute_approved_plan(approval_id)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 print(
                     "Продолжение завершилось ошибкой. "
                     "Задача не объявляется успешно завершённой."
@@ -348,7 +348,7 @@ class UserInterface:
                     try:
                         self.approval_manager.reject(pending.approval_id)
                         self.orchestrator.clear_execution_progress(pending.task_id)
-                    except Exception:
+                    except (KeyError, ValueError, RuntimeError, sqlite3.Error):
                         print("Не удалось отклонить действие; состояние задачи не подтверждено.")
                         return
                     print("Действие отклонено. Задача завершена с ошибкой.")
@@ -357,19 +357,19 @@ class UserInterface:
                     try:
                         self.approval_manager.cancel(pending.approval_id)
                         self.orchestrator.clear_execution_progress(pending.task_id)
-                    except Exception:
+                    except (KeyError, ValueError, RuntimeError, sqlite3.Error):
                         print("Не удалось отменить действие; состояние задачи не подтверждено.")
                         return
                     print("Действие отменено. Задача отменена.")
                     return
                 try:
                     self.approval_manager.approve(pending.approval_id)
-                except Exception:
+                except (KeyError, ValueError, RuntimeError, sqlite3.Error):
                     print("Не удалось применить решение по действию; выполнение не запускалось.")
                     return
                 try:
                     result = self.orchestrator.execute_approved_plan(approval_id)
-                except Exception:
+                except Exception:  # noqa: BLE001
                     print(
                         "Продолжение завершилось ошибкой. "
                         "Задача не объявляется успешно завершённой."
@@ -386,14 +386,14 @@ class UserInterface:
                 if decision == "n":
                     try:
                         self.orchestrator.reject_plan(approval_id)
-                    except Exception:
+                    except (KeyError, ValueError, RuntimeError, sqlite3.Error):
                         print("Не удалось отклонить план; состояние задачи не подтверждено.")
                         return
                     print("Изменённый план отклонён. Задача отменена.")
                     return
                 try:
                     self.approval_manager.approve(approval_id)
-                except Exception:
+                except (KeyError, ValueError, RuntimeError, sqlite3.Error):
                     print("Не удалось применить решение по плану; выполнение не запускалось.")
                     return
                 continue
