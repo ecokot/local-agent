@@ -952,4 +952,4 @@ def test_recovery_blocks_waiting_action_when_prepared_invocation_is_missing(
 
     assert result.waiting_for_approval_task_ids == ()
     assert len(result.unresolved_tasks) == 1
-    assert "prepared invocation" in result.unresolved_tasks[0].reason.lower()
+    assert "provenance" in result.unresolved_tasks[0].reason.lower()
