@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 from local_agent.agents.protocols import Executor, Planner, Reviewer
 from local_agent.approval_manager import ApprovalManager
 from local_agent.execution.verification import (
@@ -217,6 +220,234 @@ class Orchestrator:
             raise ValueError(
                 "Verification report summary conflicts with criterion results"
             )
+
+    @staticmethod
+    def _revision_matches(value: object, expected: int) -> bool:
+        return (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and value == expected
+        )
+
+    @staticmethod
+    def _approval_hash_matches(approval: Approval) -> bool:
+        try:
+            _, digest = ApprovalManager._serialize_parameters(approval.parameters)
+        except (TypeError, ValueError):
+            return False
+        return digest == approval.parameters_hash
+
+    def get_continuation_context(self, task_id: str) -> dict:
+        """Return validated, read-only continuation data for an explicit CLI choice."""
+        task = self.state_manager.get_task(task_id)
+        progress = self.state_manager.get_execution_progress(task_id)
+        pending = self.approval_manager.get_pending_approvals(task_id)
+
+        def blocked(reason: str) -> dict:
+            return {"available": False, "reason": reason, "task": task}
+
+        def validate_source_plan(saved_progress) -> Approval:
+            approval_id = saved_progress.get("approval_id")
+            if not isinstance(approval_id, str) or not approval_id:
+                raise ValueError("Durable progress has no source plan approval ID")
+            approval = self.approval_manager.get_approval(approval_id)
+            approval_hash_matches = self._approval_hash_matches(approval)
+            if (
+                approval.task_id != task_id
+                or approval.action_type != "PLAN_APPROVAL"
+                or approval.status != ApprovalStatus.APPROVED
+                or not approval_hash_matches
+            ):
+                raise ValueError("Source plan approval provenance is invalid")
+            revision = saved_progress.get("revision")
+            if (
+                not isinstance(revision, int)
+                or isinstance(revision, bool)
+                or revision < 0
+                or not self._revision_matches(
+                    approval.parameters.get("revision"), revision
+                )
+            ):
+                raise ValueError(
+                    "Source plan approval revision does not match progress"
+                )
+            try:
+                stored_plan = Plan.model_validate(
+                    json.loads(saved_progress["plan_json"])
+                )
+                approved_plan = Plan.model_validate(approval.parameters["plan"])
+            except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise ValueError("Source approved plan snapshot is invalid") from exc
+            payload = json.dumps(
+                stored_plan.model_dump(mode="json"),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+            expected_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+            if (
+                stored_plan != approved_plan
+                or saved_progress.get("plan_hash") != expected_hash
+            ):
+                raise ValueError("Source approved plan does not match durable snapshot")
+            from local_agent.agents.tool_executor_adapter import ToolExecutorAdapter
+
+            states = json.loads(saved_progress["steps_json"])
+            ToolExecutorAdapter._validate_persisted_state(
+                saved_progress, stored_plan, states
+            )
+            if saved_progress["status"] == "WAITING_FOR_APPROVAL":
+                validate_pending = getattr(
+                    self.executor, "validate_pending_invocation", None
+                )
+                if (
+                    not callable(validate_pending)
+                    or not validate_pending(task_id, saved_progress, stored_plan)
+                ):
+                    raise ValueError(
+                        "The pending action has no matching prepared invocation"
+                    )
+            return approval
+
+        if task.status == TaskStatus.WAITING_FOR_APPROVAL:
+            if progress is None:
+                if (
+                    len(pending) != 1
+                    or pending[0].task_id != task_id
+                    or pending[0].action_type != "PLAN_APPROVAL"
+                    or not self._revision_matches(
+                        pending[0].parameters.get("revision"), 0
+                    )
+                ):
+                    return blocked("There is no valid initial pending plan approval.")
+                try:
+                    if not self._approval_hash_matches(pending[0]):
+                        raise ValueError("Pending plan approval hash mismatch")
+                    Plan.model_validate(pending[0].parameters["plan"])
+                except (KeyError, TypeError, ValueError):
+                    return blocked(
+                        "The pending plan approval contains an invalid plan."
+                    )
+                return {
+                    "available": True, "kind": "plan",
+                    "plan_approval": pending[0], "task": task,
+                }
+
+            status = progress.get("status")
+            if status == "COMPLETED":
+                try:
+                    source = validate_source_plan(progress)
+                except (ValueError, KeyError, TypeError):
+                    return blocked(
+                        "The completed plan has invalid approval provenance."
+                    )
+                revision = progress["revision"] + 1
+                if (
+                    len(pending) != 1
+                    or pending[0].task_id != task_id
+                    or pending[0].action_type != "PLAN_APPROVAL"
+                    or not self._revision_matches(
+                        pending[0].parameters.get("revision"), revision
+                    )
+                ):
+                    return blocked(
+                        "The next pending plan revision does not match "
+                        "completed progress."
+                    )
+                try:
+                    _, pending_hash = ApprovalManager._serialize_parameters(
+                        pending[0].parameters
+                    )
+                    if pending_hash != pending[0].parameters_hash:
+                        raise ValueError("Pending plan approval hash mismatch")
+                    Plan.model_validate(pending[0].parameters["plan"])
+                except (KeyError, TypeError, ValueError):
+                    return blocked("The pending revised plan is invalid.")
+                return {
+                    "available": True, "kind": "plan",
+                    "plan_approval": pending[0], "source_plan_approval": source,
+                    "task": task,
+                }
+
+            if status == "WAITING_FOR_APPROVAL":
+                try:
+                    source = validate_source_plan(progress)
+                except (ValueError, KeyError, TypeError):
+                    return blocked(
+                        "The waiting action has invalid source plan provenance."
+                    )
+                action_id = progress.get("pending_approval_id")
+                actions = [item for item in pending if item.approval_id == action_id]
+                if (
+                    len(pending) != 1 or len(actions) != 1
+                    or actions[0].task_id != task_id
+                    or actions[0].action_type == "PLAN_APPROVAL"
+                    or not self._approval_hash_matches(actions[0])
+                ):
+                    return blocked(
+                        "The saved waiting step does not match one pending "
+                        "action approval."
+                    )
+                return {
+                    "available": True, "kind": "action",
+                    "plan_approval": source, "action_approval": actions[0],
+                    "task": task,
+                }
+
+            if status == "IN_PROGRESS":
+                return blocked(
+                    "An action was being dispatched when the process stopped; "
+                    "its outcome is uncertain. Automatic retry is blocked."
+                )
+            return blocked(
+                f"Durable progress state {status!r} is not supported for continuation."
+            )
+
+        if task.status == TaskStatus.RUNNING:
+            if pending:
+                return blocked(
+                    "Pending approvals conflict with the RUNNING task state."
+                )
+            if progress is None:
+                return blocked("The task has no durable plan progress.")
+            try:
+                source = validate_source_plan(progress)
+            except (ValueError, KeyError, TypeError):
+                return blocked(
+                    "Durable progress has no valid approved-plan provenance."
+                )
+            status = progress.get("status")
+            if status == "WAITING_FOR_APPROVAL":
+                try:
+                    action = self.approval_manager.get_approval(
+                        progress.get("pending_approval_id")
+                    )
+                except (KeyError, ValueError):
+                    return blocked(
+                        "The previously pending action approval cannot be found."
+                    )
+                if (
+                    action.task_id != task_id
+                    or action.status != ApprovalStatus.APPROVED
+                    or action.action_type == "PLAN_APPROVAL"
+                    or not self._approval_hash_matches(action)
+                ):
+                    return blocked(
+                        "The previously pending action approval is not "
+                        "validly approved."
+                    )
+            elif status not in {"RUNNING", "IN_PROGRESS", "COMPLETED"}:
+                return blocked(
+                    f"Durable progress state {status!r} is not supported "
+                    "for continuation."
+                )
+            return {
+                "available": True, "kind": "running",
+                "plan_approval": source, "task": task,
+            }
+
+        return blocked(f"Tasks in status {task.status.value} cannot be continued.")
 
     def reject_plan(self, approval_id: str) -> Approval:
         approval = self.approval_manager.get_approval(approval_id)

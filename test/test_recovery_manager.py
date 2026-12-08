@@ -189,17 +189,20 @@ def test_waiting_task_with_pending_approval_remains_waiting(components):
 
     assert state_manager.get_state(task_id) == TaskStatus.WAITING_FOR_APPROVAL
 
-def test_waiting_task_without_pending_approval_raises_error(components):
+def test_waiting_task_without_pending_approval_is_unresolved(components):
     state_manager, _, recovery_manager = components
 
     task_id = state_manager.create_task("Task without approval")
     state_manager.transition(task_id, TaskStatus.RUNNING)
     state_manager.transition(task_id, TaskStatus.WAITING_FOR_APPROVAL)
 
-    with pytest.raises(RecoveryError, match="has no pending approvals"):
-        recovery_manager.recover()
+    result = recovery_manager.recover()
 
-def test_running_task_with_pending_approval_raises_error(components):
+    assert state_manager.get_state(task_id) == TaskStatus.WAITING_FOR_APPROVAL
+    assert [item.task_id for item in result.unresolved_tasks] == [task_id]
+    assert not result.waiting_for_approval_task_ids
+
+def test_running_task_with_pending_approval_is_unresolved(components):
     state_manager, _, recovery_manager = components
 
     task_id = state_manager.create_task("Inconsistent task")
@@ -217,8 +220,10 @@ def test_running_task_with_pending_approval_raises_error(components):
     )
     state_manager.connection.commit()
 
-    with pytest.raises(RecoveryError, match="has pending approvals"):
-        recovery_manager.recover()
+    result = recovery_manager.recover()
+
+    assert state_manager.get_state(task_id) == TaskStatus.RUNNING
+    assert [item.task_id for item in result.unresolved_tasks] == [task_id]
 
 def test_pending_approval_survives_restart(tmp_path):
     database_path = tmp_path / "agent.db"
@@ -422,15 +427,18 @@ def test_recover_returns_classification_for_multiple_tasks(components):
     result = recovery.recover()
 
     assert result.recovered_task_ids == (successful_task,)
-    assert result.waiting_for_approval_task_ids == (waiting_task,)
+    assert result.waiting_for_approval_task_ids == ()
     assert {
         item.task_id: (item.status, item.reason)
         for item in result.unresolved_tasks
     } == {
         created_task: (
             TaskStatus.CREATED,
-            ("Task is still CREATED without a pending approval; its "
-            "execution outcome cannot be inferred."),
+            "Task is still CREATED without an approved plan.",
+        ),
+        waiting_task: (
+            TaskStatus.WAITING_FOR_APPROVAL,
+            "Pending approval is not a valid initial plan approval.",
         ),
         running_without_execution: (
             TaskStatus.RUNNING,
@@ -462,7 +470,7 @@ def test_recover_returns_classification_for_multiple_tasks(components):
     }
 
 
-def test_recover_reports_pending_approvals_on_non_waiting_task_as_error(
+def test_recover_reports_pending_approvals_on_non_waiting_task_as_unresolved(
     components,
 ):
     state_manager, _, recovery = components
@@ -481,12 +489,10 @@ def test_recover_reports_pending_approvals_on_non_waiting_task_as_error(
     )
     state_manager.connection.commit()
 
-    with pytest.raises(
-        RecoveryError,
-        match=f"Task {task_id} has pending approvals while its status is CREATED",
-    ):
-        recovery.recover()
+    result = recovery.recover()
 
+    assert result.unresolved_tasks[0].task_id == task_id
+    assert "conflict" in result.unresolved_tasks[0].reason
     assert recovery.approval_manager.get_approval(
         approval.approval_id
     ).status == ApprovalStatus.PENDING
@@ -697,10 +703,17 @@ def test_durable_plan_progress_prevents_recovering_single_tool_as_task_success(
             separators=(",", ":"),
         ),
     ]
+    source_approval = recovery.approval_manager.request_approval(
+        running_task,
+        "PLAN_APPROVAL",
+        {"plan": plan.model_dump(mode="json"), "revision": 0},
+    )
+    recovery.approval_manager.approve(source_approval.approval_id)
+
     state_manager.save_execution_progress(
         running_task,
         {
-            "approval_id": "plan-approval",
+            "approval_id": source_approval.approval_id,
             "revision": 0,
             "plan_json": plan_json,
             "plan_hash": plan_hash,
@@ -716,6 +729,7 @@ def test_durable_plan_progress_prevents_recovering_single_tool_as_task_success(
                             "action": "list_directory",
                             "parameters": {"path": ".", "max_entries": 5},
                             "execution_id": execution_id,
+                            "invocation_id": "durable-invocation",
                             "result": {"entries": []},
                         },
                     }
@@ -733,7 +747,209 @@ def test_durable_plan_progress_prevents_recovering_single_tool_as_task_success(
     assert state_manager.get_state(running_task) == TaskStatus.RUNNING
     assert result.recovered_task_ids == ()
     assert len(result.unresolved_tasks) == 1
-    assert "verification/review may still be incomplete" in (
-        result.unresolved_tasks[0].reason
+    assert "explicit user action" in result.unresolved_tasks[0].reason
+
+
+def _save_recovery_progress(
+    state_manager, task_id, approval, plan, *,
+    status, pending_approval_id=None, execution_recorder=None,
+):
+    plan_json = json.dumps(
+        plan.model_dump(mode="json"),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
     )
-    assert "does not execute tools" in result.unresolved_tasks[0].reason
+    plan_hash = hashlib.sha256(plan_json.encode("utf-8")).hexdigest()
+    step = plan.steps[0]
+    signature = [
+        step.action,
+        json.dumps(
+            step.parameters, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"),
+        ),
+    ]
+    if status == "COMPLETED":
+        next_step = 1
+        step_state = {
+            "status": "COMPLETED",
+            "signature": signature,
+            "result": {
+                "step_index": 0,
+                "description": step.description,
+                "action": step.action,
+                "parameters": step.parameters,
+                "execution_id": "test-execution",
+                "invocation_id": "test-invocation",
+                "result": {"ok": True},
+            },
+        }
+    else:
+        next_step = 0
+        step_state = {
+            "status": (
+                "WAITING_FOR_APPROVAL" if status == "WAITING_FOR_APPROVAL"
+                else "IN_PROGRESS" if status == "IN_PROGRESS"
+                else "NOT_STARTED"
+            ),
+            "signature": signature,
+            "invocation_id": "test-invocation",
+            "result": None,
+        }
+    if status == "WAITING_FOR_APPROVAL" and execution_recorder is not None:
+        execution_recorder.prepare_invocation(
+            task_id, "test-invocation", step.action, step.parameters
+        )
+    state_manager.save_execution_progress(task_id, {
+        "approval_id": approval.approval_id,
+        "revision": approval.parameters["revision"],
+        "plan_json": plan_json,
+        "plan_hash": plan_hash,
+        "next_step": next_step,
+        "steps_json": json.dumps([step_state]),
+        "status": status,
+        "pending_approval_id": pending_approval_id,
+    })
+
+def _recovery_plan():
+    return Plan(
+        summary="Recoverable plan",
+        steps=[{
+            "description": "Write output",
+            "action": "write_file",
+            "parameters": {"path": "out.txt", "content": "safe"},
+        }],
+        verification_criteria=[{
+            "id": "exists",
+            "type": "file_exists",
+            "description": "Output exists",
+            "parameters": {"path": "out.txt"},
+        }],
+    )
+
+
+def test_recovery_accepts_initial_pending_plan_approval(components):
+    state, _, recovery = components
+    task_id = state.create_task("Initial pending plan")
+    plan = _recovery_plan()
+    approval = recovery.approval_manager.request_approval(
+        task_id, "PLAN_APPROVAL",
+        {"plan": plan.model_dump(mode="json"), "revision": 0},
+    )
+
+    result = recovery.recover()
+
+    assert result.waiting_for_approval_task_ids == (task_id,)
+    assert result.unresolved_tasks == ()
+    assert recovery.approval_manager.get_approval(
+        approval.approval_id
+    ).status == ApprovalStatus.PENDING
+
+
+def test_recovery_accepts_pending_action_approval_with_durable_waiting_progress(
+    components,
+):
+    state, recorder, recovery = components
+    task_id = state.create_task("Waiting action")
+    plan = _recovery_plan()
+    plan_approval = recovery.approval_manager.request_approval(
+        task_id, "PLAN_APPROVAL",
+        {"plan": plan.model_dump(mode="json"), "revision": 0},
+    )
+    recovery.approval_manager.approve(plan_approval.approval_id)
+    action = recovery.approval_manager.request_approval(
+        task_id, "WRITE_FILE", {"path": "out.txt", "content": "safe"},
+    )
+    _save_recovery_progress(
+        state, task_id, plan_approval, plan,
+        status="WAITING_FOR_APPROVAL",
+        pending_approval_id=action.approval_id,
+        execution_recorder=recorder,
+    )
+
+    result = recovery.recover()
+
+    assert result.waiting_for_approval_task_ids == (task_id,)
+    assert result.unresolved_tasks == ()
+
+
+def test_recovery_keeps_in_progress_pending_action_crash_window_unresolved(
+    components,
+):
+    state, _, recovery = components
+    task_id = state.create_task("Crash during dispatch")
+    plan = _recovery_plan()
+    plan_approval = recovery.approval_manager.request_approval(
+        task_id, "PLAN_APPROVAL",
+        {"plan": plan.model_dump(mode="json"), "revision": 0},
+    )
+    recovery.approval_manager.approve(plan_approval.approval_id)
+    action = recovery.approval_manager.request_approval(
+        task_id, "WRITE_FILE", {"path": "out.txt", "content": "safe"},
+    )
+    _save_recovery_progress(
+        state, task_id, plan_approval, plan, status="IN_PROGRESS",
+    )
+
+    result = recovery.recover()
+
+    assert result.waiting_for_approval_task_ids == ()
+    assert len(result.unresolved_tasks) == 1
+    assert "uncertain" in result.unresolved_tasks[0].reason.lower()
+    assert recovery.approval_manager.get_approval(
+        action.approval_id
+    ).status == ApprovalStatus.PENDING
+
+
+def test_recovery_accepts_next_plan_revision_after_completed_progress(
+    components,
+):
+    state, _, recovery = components
+    task_id = state.create_task("Next plan revision")
+    previous_plan = _recovery_plan()
+    previous = recovery.approval_manager.request_approval(
+        task_id, "PLAN_APPROVAL",
+        {"plan": previous_plan.model_dump(mode="json"), "revision": 0},
+    )
+    recovery.approval_manager.approve(previous.approval_id)
+    _save_recovery_progress(
+        state, task_id, previous, previous_plan, status="COMPLETED",
+    )
+    revised_plan = Plan.model_validate(previous_plan.model_dump(mode="json"))
+    revised = recovery.approval_manager.request_approval(
+        task_id, "PLAN_APPROVAL",
+        {"plan": revised_plan.model_dump(mode="json"), "revision": 1},
+    )
+
+    result = recovery.recover()
+
+    assert result.waiting_for_approval_task_ids == (task_id,)
+    assert result.unresolved_tasks == ()
+    assert revised.status == ApprovalStatus.PENDING
+
+
+def test_recovery_blocks_waiting_action_when_prepared_invocation_is_missing(
+    components,
+):
+    state, _, recovery = components
+    task_id = state.create_task("Missing prepared invocation")
+    plan = _recovery_plan()
+    plan_approval = recovery.approval_manager.request_approval(
+        task_id, "PLAN_APPROVAL",
+        {"plan": plan.model_dump(mode="json"), "revision": 0},
+    )
+    recovery.approval_manager.approve(plan_approval.approval_id)
+    action = recovery.approval_manager.request_approval(
+        task_id, "WRITE_FILE", {"path": "out.txt", "content": "safe"},
+    )
+    _save_recovery_progress(
+        state, task_id, plan_approval, plan,
+        status="WAITING_FOR_APPROVAL",
+        pending_approval_id=action.approval_id,
+    )
+
+    result = recovery.recover()
+
+    assert result.waiting_for_approval_task_ids == ()
+    assert len(result.unresolved_tasks) == 1
+    assert "provenance" in result.unresolved_tasks[0].reason.lower()

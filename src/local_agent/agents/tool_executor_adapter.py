@@ -6,6 +6,7 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from local_agent.execution.models import ToolExecutionStatus
+from local_agent.execution.recorder import ExecutionRecorderError
 from local_agent.execution.tool_executor import ToolExecutor
 from local_agent.models.agent import ExecutionResult
 from local_agent.models.plan import Plan, PlanStep
@@ -60,6 +61,30 @@ class ToolExecutorAdapter:
             raise ValueError("Plan revision must be a non-negative integer")
         self._approval_context[task_id] = (approval_id, revision)
 
+    def validate_pending_invocation(
+            self,
+            task_id: str,
+            progress: dict[str, Any],
+            plan: Plan,
+    ) -> bool:
+        """Check that a waiting step still has its original prepared invocation."""
+        try:
+            step_index = progress["next_step"]
+            states = json.loads(progress["steps_json"])
+            step = plan.steps[step_index]
+            invocation_id = states[step_index].get("invocation_id")
+            if not isinstance(invocation_id, str) or not invocation_id:
+                return False
+            invocation = self._tool_executor.get_invocation(
+                task_id, invocation_id, step.action, step.parameters
+            )
+        except (
+            ExecutionRecorderError, IndexError, KeyError, TypeError, ValueError,
+            json.JSONDecodeError,
+        ):
+            return False
+        return invocation is not None and invocation["status"] == "PREPARED"
+
     def execute(self, task_id: str, plan: Plan) -> ExecutionResult:
         if not isinstance(task_id, str) or not task_id.strip():
             return ExecutionResult(
@@ -85,6 +110,39 @@ class ToolExecutorAdapter:
 
         record = self._state_manager.get_execution_progress(task_id)
         step_states = json.loads(record["steps_json"])
+
+        if record["status"] == "WAITING_FOR_APPROVAL":
+            step_index = progress.next_step
+            step = progress.plan.steps[step_index]
+            invocation_id = step_states[step_index].get("invocation_id")
+            if not isinstance(invocation_id, str) or not invocation_id:
+                return ExecutionResult(
+                    success=False,
+                    errors=[
+                        (
+                            "Pending action has no invocation identity; "
+                            "dispatch is blocked."
+                        )
+                    ],
+                    step_results=deepcopy(progress.step_results),
+                )
+            try:
+                invocation = self._tool_executor.get_invocation(
+                    task_id, invocation_id, step.action, step.parameters
+                )
+            except (ExecutionRecorderError, ValueError, TypeError):
+                invocation = None
+            if invocation is None or invocation["status"] != "PREPARED":
+                return ExecutionResult(
+                    success=False,
+                    errors=[
+                        (
+                            "Pending action has no matching prepared invocation; "
+                            "dispatch is blocked."
+                        )
+                    ],
+                    step_results=deepcopy(progress.step_results),
+                )
 
         if record["status"] == "COMPLETED":
             return ExecutionResult(
