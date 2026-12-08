@@ -55,7 +55,7 @@ def test_main_recovers_before_ui_and_closes_resources(
 ):
     calls = []
     captured = {}
-    _set_project_root(monkeypatch, tmp_path, local_agent)
+    project_root = _set_project_root(monkeypatch, tmp_path, local_agent)
     clients = _stub_model_dependencies(monkeypatch, local_agent)
 
     class FakeRecoveryManager:
@@ -102,7 +102,9 @@ def test_main_recovers_before_ui_and_closes_resources(
     approval_manager = captured["approval_manager"]
 
     assert calls == ["recover", "ui"]
+    assert state_manager.database_path == project_root / "data" / "agent.db"
     assert execution_recorder.database_path == str(state_manager.database_path)
+    assert execution_recorder.trace_directory == project_root / "data" / "traces"
     assert approval_manager.connection is state_manager.connection
     assert "task-123" in capsys.readouterr().out
     assert len(clients) == 1 and clients[0].closed is True
