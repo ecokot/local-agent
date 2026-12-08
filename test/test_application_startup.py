@@ -1,8 +1,10 @@
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
 import local_agent
+from local_agent.model_config import ModelSettings
 from local_agent.recovery_manager import (
     RecoveryError,
     RecoveryResult,
@@ -11,18 +13,32 @@ from local_agent.recovery_manager import (
 from local_agent.state_manager import TaskStatus
 
 
-def _stub_application_dependencies(monkeypatch, app_module):
-    monkeypatch.setattr(app_module, "get_stub_agents", lambda: (object(), object(), object()))
-    monkeypatch.setattr(app_module, "Workspace", lambda project_root: object())
-    monkeypatch.setattr(app_module, "ExecutionBackend", lambda **kwargs: object())
-    monkeypatch.setattr(app_module, "RunCommandTool", lambda backend: object())
-    monkeypatch.setattr(app_module, "RunTestsTool", lambda command_tool: object())
-    monkeypatch.setattr(
-        app_module,
-        "VerificationExecutor",
-        lambda **kwargs: object(),
+def _stub_model_dependencies(monkeypatch, app_module):
+    settings = SimpleNamespace(
+        base_url="http://localhost:1235/v1",
+        api_key="test-key",
+        timeout=120.0,
+        models={"planner": "test-model", "reviewer": "test-model"},
     )
-    monkeypatch.setattr(app_module, "Orchestrator", lambda **kwargs: object())
+    monkeypatch.setattr(
+        app_module.ModelSettings,
+        "from_env",
+        classmethod(lambda cls: settings),
+    )
+    clients = []
+
+    class FakeModelClient:
+        def __init__(self, **kwargs):
+            self.closed = False
+            clients.append(self)
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(app_module, "ModelClient", FakeModelClient)
+    monkeypatch.setattr(app_module, "ModelRouter", lambda models: object())
+    monkeypatch.setattr(app_module, "_build_orchestrator", lambda **kwargs: object())
+    return clients
 
 
 def _set_project_root(monkeypatch, tmp_path, app_module):
@@ -33,7 +49,7 @@ def _set_project_root(monkeypatch, tmp_path, app_module):
     return project_root
 
 
-def test_main_recovers_before_ui_and_closes_recorder(
+def test_main_recovers_before_ui_and_closes_resources(
     monkeypatch,
     tmp_path,
     capsys,
@@ -41,7 +57,7 @@ def test_main_recovers_before_ui_and_closes_recorder(
     calls = []
     captured = {}
     _set_project_root(monkeypatch, tmp_path, local_agent)
-    _stub_application_dependencies(monkeypatch, local_agent)
+    clients = _stub_model_dependencies(monkeypatch, local_agent)
 
     class FakeRecoveryManager:
         def __init__(
@@ -90,18 +106,19 @@ def test_main_recovers_before_ui_and_closes_recorder(
     assert execution_recorder.database_path == str(state_manager.database_path)
     assert approval_manager.connection is state_manager.connection
     assert "task-123" in capsys.readouterr().out
+    assert len(clients) == 1 and clients[0].closed is True
 
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         execution_recorder._connection.execute("SELECT 1")
 
 
-def test_main_does_not_start_ui_when_recovery_fails(
+def test_main_does_not_start_ui_when_recovery_fails_and_closes_client(
     monkeypatch,
     tmp_path,
 ):
     interface_constructed = False
     _set_project_root(monkeypatch, tmp_path, local_agent)
-    _stub_application_dependencies(monkeypatch, local_agent)
+    clients = _stub_model_dependencies(monkeypatch, local_agent)
 
     class FailingRecoveryManager:
         def __init__(self, **kwargs):
@@ -130,7 +147,7 @@ def test_main_does_not_start_ui_when_recovery_fails(
         local_agent.main()
 
     assert interface_constructed is False
-
+    assert len(clients) == 1 and clients[0].closed is True
 
 
 def test_main_closes_recorder_when_recovery_fails(
@@ -140,7 +157,7 @@ def test_main_closes_recorder_when_recovery_fails(
     created_recorders = []
     original_recorder = local_agent.ExecutionRecorder
     _set_project_root(monkeypatch, tmp_path, local_agent)
-    _stub_application_dependencies(monkeypatch, local_agent)
+    _stub_model_dependencies(monkeypatch, local_agent)
 
     class TrackingExecutionRecorder(original_recorder):
         def __init__(self, *args, **kwargs):
