@@ -94,28 +94,38 @@ def test_missing_config_file_is_rejected(tmp_path):
             "Missing required",
         ),
         (
-            '[paths]\ndatabase_path = "db"\ntrace_directory = "traces"\n'
-            'workspace_path = "workspace"\nextra = "value"',
+            (
+                '[paths]\ndatabase_path = "db"\ntrace_directory = "traces"\n'
+                'workspace_path = "workspace"\nextra = "value"'
+            ),
             r"Unknown \[paths\] field",
         ),
         (
-            '[paths]\ndatabase_path = "db"\ntrace_directory = 12\n'
-            'workspace_path = "workspace"',
+            (
+                '[paths]\ndatabase_path = "db"\ntrace_directory = 12\n'
+                'workspace_path = "workspace"'
+            ),
             "trace_directory must be a non-empty string",
         ),
         (
-            '[paths]\ndatabase_path = ""\ntrace_directory = "traces"\n'
-            'workspace_path = "workspace"',
+            (
+                '[paths]\ndatabase_path = ""\ntrace_directory = "traces"\n'
+                'workspace_path = "workspace"'
+            ),
             "database_path must be a non-empty string",
         ),
         (
-            '[paths]\ndatabase_path = "db"\ntrace_directory = "traces"\n'
-            'workspace_path = "   "',
+            (
+                '[paths]\ndatabase_path = "db"\ntrace_directory = "traces"\n'
+                'workspace_path = "   "'
+            ),
             "workspace_path must be a non-empty string",
         ),
         (
-            '[paths]\ndatabase_path = "db"\ntrace_directory = "traces"\n'
-            'workspace_path = "workspace"\n\n[other]\nvalue = true',
+            (
+                '[paths]\ndatabase_path = "db"\ntrace_directory = "traces"\n'
+                'workspace_path = "workspace"\n\n[other]\nvalue = true'
+            ),
             r"only the \[paths\] section",
         ),
     ],
