@@ -686,12 +686,17 @@ def _persist_progress_for_continuation(
     })
 
 
+class ContinuationStubExecutor(StubExecutor):
+    def validate_pending_invocation(self, task_id, progress, plan):
+        return True
+
+
 def _continuation_orchestrator(state, approvals):
     return Orchestrator(
         state_manager=state,
         approval_manager=approvals,
         planner=StubPlanner(),
-        executor=StubExecutor(),
+        executor=ContinuationStubExecutor(),
         reviewer=StubReviewer(),
         verification_executor=PassingVerificationExecutor(),
     )
