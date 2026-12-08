@@ -248,7 +248,9 @@ class Orchestrator:
                 or revision < 0
                 or approval.parameters.get("revision") != revision
             ):
-                raise ValueError("Source plan approval revision does not match progress")
+                raise ValueError(
+                    "Source plan approval revision does not match progress"
+                )
             try:
                 stored_plan = Plan.model_validate(
                     json.loads(saved_progress["plan_json"])
@@ -289,7 +291,9 @@ class Orchestrator:
                 try:
                     Plan.model_validate(pending[0].parameters["plan"])
                 except (KeyError, TypeError, ValueError):
-                    return blocked("The pending plan approval contains an invalid plan.")
+                    return blocked(
+                        "The pending plan approval contains an invalid plan."
+                    )
                 return {
                     "available": True, "kind": "plan",
                     "plan_approval": pending[0], "task": task,
@@ -300,7 +304,9 @@ class Orchestrator:
                 try:
                     source = validate_source_plan(progress)
                 except (ValueError, KeyError):
-                    return blocked("The completed plan has invalid approval provenance.")
+                    return blocked(
+                        "The completed plan has invalid approval provenance."
+                    )
                 revision = progress["revision"] + 1
                 if (
                     len(pending) != 1
@@ -308,7 +314,10 @@ class Orchestrator:
                     or pending[0].action_type != "PLAN_APPROVAL"
                     or pending[0].parameters.get("revision") != revision
                 ):
-                    return blocked("The next pending plan revision does not match completed progress.")
+                    return blocked(
+                        "The next pending plan revision does not match "
+                        "completed progress."
+                    )
                 try:
                     Plan.model_validate(pending[0].parameters["plan"])
                 except (KeyError, TypeError, ValueError):
@@ -323,7 +332,9 @@ class Orchestrator:
                 try:
                     source = validate_source_plan(progress)
                 except (ValueError, KeyError):
-                    return blocked("The waiting action has invalid source plan provenance.")
+                    return blocked(
+                        "The waiting action has invalid source plan provenance."
+                    )
                 action_id = progress.get("pending_approval_id")
                 actions = [item for item in pending if item.approval_id == action_id]
                 if (
@@ -331,7 +342,10 @@ class Orchestrator:
                     or actions[0].task_id != task_id
                     or actions[0].action_type == "PLAN_APPROVAL"
                 ):
-                    return blocked("The saved waiting step does not match one pending action approval.")
+                    return blocked(
+                        "The saved waiting step does not match one pending "
+                        "action approval."
+                    )
                 return {
                     "available": True, "kind": "action",
                     "plan_approval": source, "action_approval": actions[0],
@@ -339,18 +353,27 @@ class Orchestrator:
                 }
 
             if status == "IN_PROGRESS":
-                return blocked("An action was being dispatched when the process stopped; its outcome is uncertain. Automatic retry is blocked.")
-            return blocked(f"Durable progress state {status!r} is not supported for continuation.")
+                return blocked(
+                    "An action was being dispatched when the process stopped; "
+                    "its outcome is uncertain. Automatic retry is blocked."
+                )
+            return blocked(
+                f"Durable progress state {status!r} is not supported for continuation."
+            )
 
         if task.status == TaskStatus.RUNNING:
             if pending:
-                return blocked("Pending approvals conflict with the RUNNING task state.")
+                return blocked(
+                    "Pending approvals conflict with the RUNNING task state."
+                )
             if progress is None:
                 return blocked("The task has no durable plan progress.")
             try:
                 source = validate_source_plan(progress)
             except (ValueError, KeyError):
-                return blocked("Durable progress has no valid approved-plan provenance.")
+                return blocked(
+                    "Durable progress has no valid approved-plan provenance."
+                )
             status = progress.get("status")
             if status == "WAITING_FOR_APPROVAL":
                 try:
@@ -358,15 +381,21 @@ class Orchestrator:
                         progress.get("pending_approval_id")
                     )
                 except (KeyError, ValueError):
-                    return blocked("The previously pending action approval cannot be found.")
+                    return blocked(
+                        "The previously pending action approval cannot be found."
+                    )
                 if (
                     action.task_id != task_id
                     or action.status != ApprovalStatus.APPROVED
                     or action.action_type == "PLAN_APPROVAL"
                 ):
-                    return blocked("The previously pending action approval is not validly approved.")
+                    return blocked(
+                        "The previously pending action approval is not validly approved."
+                    )
             elif status not in {"RUNNING", "IN_PROGRESS", "COMPLETED"}:
-                return blocked(f"Durable progress state {status!r} is not supported for continuation.")
+                return blocked(
+                    f"Durable progress state {status!r} is not supported for continuation."
+                )
             return {
                 "available": True, "kind": "running",
                 "plan_approval": source, "task": task,
