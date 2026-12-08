@@ -926,3 +926,30 @@ def test_recovery_accepts_next_plan_revision_after_completed_progress(
     assert result.waiting_for_approval_task_ids == (task_id,)
     assert result.unresolved_tasks == ()
     assert revised.status == ApprovalStatus.PENDING
+
+
+def test_recovery_blocks_waiting_action_when_prepared_invocation_is_missing(
+    components,
+):
+    state, _, recovery = components
+    task_id = state.create_task("Missing prepared invocation")
+    plan = _recovery_plan()
+    plan_approval = recovery.approval_manager.request_approval(
+        task_id, "PLAN_APPROVAL",
+        {"plan": plan.model_dump(mode="json"), "revision": 0},
+    )
+    recovery.approval_manager.approve(plan_approval.approval_id)
+    action = recovery.approval_manager.request_approval(
+        task_id, "WRITE_FILE", {"path": "out.txt", "content": "safe"},
+    )
+    _save_recovery_progress(
+        state, task_id, plan_approval, plan,
+        status="WAITING_FOR_APPROVAL",
+        pending_approval_id=action.approval_id,
+    )
+
+    result = recovery.recover()
+
+    assert result.waiting_for_approval_task_ids == ()
+    assert len(result.unresolved_tasks) == 1
+    assert "prepared invocation" in result.unresolved_tasks[0].reason.lower()
