@@ -729,6 +729,7 @@ def test_durable_plan_progress_prevents_recovering_single_tool_as_task_success(
                             "action": "list_directory",
                             "parameters": {"path": ".", "max_entries": 5},
                             "execution_id": execution_id,
+                            "invocation_id": "durable-invocation",
                             "result": {"entries": []},
                         },
                     }
