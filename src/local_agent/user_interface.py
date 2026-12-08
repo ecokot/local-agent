@@ -39,7 +39,8 @@ class UserInterface:
                     "\n1. Новая задача"
                     "\n2. Список задач"
                     "\n3. Просмотр задачи по ID"
-                    "\n4. Выход"
+                    "\n4. Продолжить задачу"
+                    "\n5. Выход"
                 )
                 choice = input("Выберите пункт: ").strip()
                 if choice == "1":
@@ -49,10 +50,12 @@ class UserInterface:
                 elif choice == "3":
                     self._open_task()
                 elif choice == "4":
+                    self._continue_task()
+                elif choice == "5":
                     print("Выход.")
                     return
                 else:
-                    print("Неизвестная команда. Введите число от 1 до 4.")
+                    print("Неизвестная команда. Введите число от 1 до 5.")
             except (EOFError, KeyboardInterrupt):
                 print("\nВвод прерван. Выход без принятия решений.")
                 return
@@ -206,6 +209,159 @@ class UserInterface:
             sort_keys=True,
             default=str,
         )
+
+    def _continue_task(self) -> None:
+        task_id = input("ID задачи для продолжения (Enter — назад): ").strip()
+        if not task_id:
+            return
+        try:
+            uuid.UUID(task_id)
+        except ValueError:
+            print("Некорректный ID задачи. Ожидается UUID.")
+            return
+
+        try:
+            context = self.orchestrator.get_continuation_context(task_id)
+        except (ValueError, KeyError, sqlite3.Error) as exc:
+            print(f"Не удалось проверить возможность продолжения: {exc}")
+            return
+
+        if not context.get("available"):
+            print("Продолжение недоступно:")
+            print(f"  {context.get('reason', 'Состояние задачи не подтверждено.')}")
+            return
+
+        kind = context["kind"]
+        plan_approval = context["plan_approval"]
+
+        if kind == "plan":
+            self._show_plan(plan_approval)
+            decision = self._read_decision(
+                "\nПродолжить с этим планом? [y/n]: ", {"y", "n"},
+                "Введите y или n.",
+            )
+            if decision == "n":
+                self.orchestrator.reject_plan(plan_approval.approval_id)
+                print("План отклонён. Задача отменена.")
+                return
+            self.approval_manager.approve(plan_approval.approval_id)
+
+        elif kind == "action":
+            action = context["action_approval"]
+            print("\nТребуется подтверждение действия:")
+            print(f"   Тип: {action.action_type}")
+            print(f"   Параметры: {self._format_safe_value(action.parameters)}")
+            decision = self._read_decision(
+                "Разрешить действие? [y/n/c]: ", {"y", "n", "c"},
+                "Введите y, n или c.",
+            )
+            if decision == "n":
+                self.approval_manager.reject(action.approval_id)
+                self.orchestrator.clear_execution_progress(task_id)
+                print("Действие отклонено. Задача завершена с ошибкой.")
+                return
+            if decision == "c":
+                self.approval_manager.cancel(action.approval_id)
+                self.orchestrator.clear_execution_progress(task_id)
+                print("Действие отменено. Задача отменена.")
+                return
+            self.approval_manager.approve(action.approval_id)
+
+        else:
+            print("\nСохранённый одобренный план:")
+            self._show_plan(plan_approval)
+            decision = self._read_decision(
+                "\nЯвно продолжить выполнение этого плана? [y/n]: ",
+                {"y", "n"}, "Введите y или n.",
+            )
+            if decision == "n":
+                print("Продолжение не запущено.")
+                return
+
+        self._continue_approved_plan(plan_approval.approval_id)
+
+    @staticmethod
+    def _read_decision(prompt: str, allowed: set[str], error: str) -> str:
+        while True:
+            decision = input(prompt).strip().lower()
+            if decision in allowed:
+                return decision
+            print(error)
+
+    def _continue_approved_plan(self, approval_id: str) -> None:
+        while True:
+            result = self.orchestrator.execute_approved_plan(approval_id)
+
+            while (
+                isinstance(result, ExecutionResult)
+                and result.waiting_for_approval
+            ):
+                try:
+                    pending = self.approval_manager.get_approval(
+                        result.pending_approval_id
+                    )
+                except (KeyError, ValueError):
+                    print("Не удалось проверить ожидающее подтверждение.")
+                    return
+
+                print("\nТребуется подтверждение действия:")
+                print(f"   Тип: {pending.action_type}")
+                print(f"   Параметры: {self._format_safe_value(pending.parameters)}")
+                decision = self._read_decision(
+                    "Разрешить действие? [y/n/c]: ", {"y", "n", "c"},
+                    "Введите y, n или c.",
+                )
+                if decision == "n":
+                    self.approval_manager.reject(pending.approval_id)
+                    self.orchestrator.clear_execution_progress(pending.task_id)
+                    print("Действие отклонено. Задача завершена с ошибкой.")
+                    return
+                if decision == "c":
+                    self.approval_manager.cancel(pending.approval_id)
+                    self.orchestrator.clear_execution_progress(pending.task_id)
+                    print("Действие отменено. Задача отменена.")
+                    return
+                self.approval_manager.approve(pending.approval_id)
+                result = self.orchestrator.execute_approved_plan(approval_id)
+
+            if isinstance(result, Approval):
+                approval_id = result.approval_id
+                self._show_plan(result)
+                decision = self._read_decision(
+                    "\nВыполнить изменённый план? [y/n]: ",
+                    {"y", "n"}, "Введите y или n.",
+                )
+                if decision == "n":
+                    self.orchestrator.reject_plan(approval_id)
+                    print("Изменённый план отклонён. Задача отменена.")
+                    return
+                self.approval_manager.approve(approval_id)
+                continue
+
+            if isinstance(result, ReviewResult):
+                task_status = self.orchestrator.state_manager.get_state(
+                    result_task_id := self.approval_manager.get_approval(
+                        approval_id
+                    ).task_id
+                )
+                print(
+                    "\nРешение Reviewer: "
+                    f"{'одобрено' if result.approved else 'не одобрено'}"
+                )
+                print(f"Статус задачи: {task_status.value}")
+                print(f"Комментарий Reviewer: {result.feedback}")
+                if result.verification_report is not None:
+                    self._show_verification_report(result.verification_report)
+                if task_status is TaskStatus.SUCCEEDED:
+                    print("\nЗадача успешно завершена.")
+                elif task_status is TaskStatus.FAILED:
+                    print("\nЗадача завершилась с ошибкой.")
+                return
+
+            print("\nПродолжение не завершилось успешно.")
+            if isinstance(result, ExecutionResult):
+                print(f"Зафиксировано ошибок: {len(result.errors)}")
+            return
 
     def _run_task(self, description: str) -> None:
         plan_approval = self.orchestrator.prepare_task(description)
