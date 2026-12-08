@@ -1,3 +1,5 @@
+import hashlib
+import json
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -5,6 +7,7 @@ from local_agent.approval_manager import ApprovalManager
 from local_agent.execution.models import ExecutionEventType
 from local_agent.execution.recorder import ExecutionRecorder
 from local_agent.models import ApprovalStatus, ExecutionStatus
+from local_agent.models.plan import Plan
 from local_agent.state_manager import StateManager, TaskStatus
 
 
@@ -119,6 +122,50 @@ class RecoveryManager:
                 "but a subsequent execution exists"
             )
 
+    @staticmethod
+    def _plan_hash(plan: Plan) -> str:
+        payload = json.dumps(
+            plan.model_dump(mode="json"),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _validate_plan_provenance(self, task_id: str, progress) -> None:
+        approval_id = progress["approval_id"]
+        if not isinstance(approval_id, str) or not approval_id:
+            raise RecoveryError("durable progress has no source plan approval ID")
+        try:
+            approval = self.approval_manager.get_approval(approval_id)
+        except (KeyError, ValueError) as exc:
+            raise RecoveryError("source plan approval does not exist") from exc
+        if (
+            approval.task_id != task_id
+            or approval.action_type != "PLAN_APPROVAL"
+            or approval.status != ApprovalStatus.APPROVED
+        ):
+            raise RecoveryError("source plan approval provenance is invalid")
+        revision = progress["revision"]
+        if (
+            not isinstance(revision, int)
+            or isinstance(revision, bool)
+            or revision < 0
+            or approval.parameters.get("revision") != revision
+        ):
+            raise RecoveryError("source plan approval revision does not match progress")
+        try:
+            stored_plan = Plan.model_validate(json.loads(progress["plan_json"]))
+            approved_plan = Plan.model_validate(approval.parameters["plan"])
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise RecoveryError("source approved plan snapshot is invalid") from exc
+        if (
+            stored_plan != approved_plan
+            or self._plan_hash(stored_plan) != progress["plan_hash"]
+        ):
+            raise RecoveryError("source approved plan does not match durable snapshot")
+
     def recover(self) -> RecoveryResult:
         recovered_task_ids: list[str] = []
         waiting_for_approval_task_ids: list[str] = []
@@ -128,177 +175,170 @@ class RecoveryManager:
 
         for task in tasks:
             task_id = task.task_id
-            pending_approvals = (
-                self.approval_manager.get_pending_approvals(task_id)
-            )
-
+            pending_approvals = self.approval_manager.get_pending_approvals(task_id)
             progress = self.state_manager.get_execution_progress(task_id)
 
             if task.status == TaskStatus.WAITING_FOR_APPROVAL:
-                if progress is not None:
-                    if progress["status"] != "WAITING_FOR_APPROVAL":
-                        raise RecoveryError(
-                            f"Task {task_id} is WAITING_FOR_APPROVAL but its "
-                            "durable execution progress is not waiting"
-                        )
-                    if progress["pending_approval_id"] not in {
-                        approval.approval_id for approval in pending_approvals
-                    }:
-                        raise RecoveryError(
-                            f"Task {task_id} durable pending approval does "
-                            "not match ApprovalManager"
-                        )
-                if not pending_approvals:
-                    raise RecoveryError(
-                        f"Task {task_id} is WAITING_FOR_APPROVAL "
-                        "but has no pending approvals"
-                    )
+                pending_by_id = {
+                    approval.approval_id: approval
+                    for approval in pending_approvals
+                }
 
-                waiting_for_approval_task_ids.append(task_id)
+                if progress is None:
+                    valid_initial_plan = (
+                        len(pending_approvals) == 1
+                        and pending_approvals[0].task_id == task_id
+                        and pending_approvals[0].action_type == "PLAN_APPROVAL"
+                        and pending_approvals[0].parameters.get("revision") == 0
+                    )
+                    if valid_initial_plan:
+                        try:
+                            Plan.model_validate(pending_approvals[0].parameters["plan"])
+                        except (KeyError, TypeError, ValueError):
+                            valid_initial_plan = False
+                    if valid_initial_plan:
+                        waiting_for_approval_task_ids.append(task_id)
+                    else:
+                        unresolved_tasks.append(UnresolvedTask(
+                            task_id, task.status,
+                            "Pending approval is not a valid initial plan approval.",
+                        ))
+                    continue
+
+                status = progress.get("status")
+                if status == "COMPLETED":
+                    try:
+                        self._validate_plan_provenance(task_id, progress)
+                        next_revision = progress["revision"] + 1
+                    except (RecoveryError, KeyError, TypeError):
+                        unresolved_tasks.append(UnresolvedTask(
+                            task_id, task.status,
+                            "Previous completed plan has invalid approval provenance.",
+                        ))
+                        continue
+                    valid_revision = (
+                        len(pending_approvals) == 1
+                        and pending_approvals[0].task_id == task_id
+                        and pending_approvals[0].action_type == "PLAN_APPROVAL"
+                        and pending_approvals[0].parameters.get("revision") == next_revision
+                    )
+                    if valid_revision:
+                        try:
+                            Plan.model_validate(pending_approvals[0].parameters["plan"])
+                        except (KeyError, TypeError, ValueError):
+                            valid_revision = False
+                    if valid_revision:
+                        waiting_for_approval_task_ids.append(task_id)
+                    else:
+                        unresolved_tasks.append(UnresolvedTask(
+                            task_id, task.status,
+                            "Completed progress is not followed by the matching next plan revision.",
+                        ))
+                    continue
+
+                if status == "WAITING_FOR_APPROVAL":
+                    pending_id = progress.get("pending_approval_id")
+                    pending_action = pending_by_id.get(pending_id)
+                    if (
+                        pending_action is not None
+                        and len(pending_approvals) == 1
+                        and pending_action.task_id == task_id
+                        and pending_action.action_type != "PLAN_APPROVAL"
+                    ):
+                        try:
+                            self._validate_plan_provenance(task_id, progress)
+                        except (RecoveryError, KeyError, TypeError):
+                            unresolved_tasks.append(UnresolvedTask(
+                                task_id, task.status,
+                                "Waiting action approval has invalid source plan provenance.",
+                            ))
+                        else:
+                            waiting_for_approval_task_ids.append(task_id)
+                    else:
+                        unresolved_tasks.append(UnresolvedTask(
+                            task_id, task.status,
+                            "Waiting progress does not match one pending action approval.",
+                        ))
+                    continue
+
+                if status == "IN_PROGRESS":
+                    unresolved_tasks.append(UnresolvedTask(
+                        task_id, task.status,
+                        "A crash occurred while an action was being dispatched; its outcome is uncertain and it must not be retried automatically.",
+                    ))
+                    continue
+
+                unresolved_tasks.append(UnresolvedTask(
+                    task_id, task.status,
+                    f"Unsupported durable progress state for continuation: {status}.",
+                ))
                 continue
 
             if pending_approvals:
-                raise RecoveryError(
-                    f"Task {task_id} has pending approvals while its "
-                    f"status is {task.status}"
-                )
+                unresolved_tasks.append(UnresolvedTask(
+                    task_id, task.status,
+                    "Pending approvals conflict with the task lifecycle state.",
+                ))
+                continue
 
             if task.status == TaskStatus.CREATED:
-                unresolved_tasks.append(
-                    UnresolvedTask(
-                        task_id=task_id,
-                        status=task.status,
-                        reason=(
-                            "Task is still CREATED without a pending "
-                            "approval; its execution outcome cannot "
-                            "be inferred."
-                        ),
-                    )
-                )
+                unresolved_tasks.append(UnresolvedTask(
+                    task_id, task.status,
+                    "Task is still CREATED without an approved plan.",
+                ))
                 continue
 
             if task.status != TaskStatus.RUNNING:
                 continue
 
-            if progress is not None:
-                if progress["status"] == "WAITING_FOR_APPROVAL":
-                    pending_id = progress["pending_approval_id"]
-                    try:
-                        pending_action = self.approval_manager.get_approval(
-                            pending_id
-                        )
-                    except (KeyError, ValueError) as exc:
-                        raise RecoveryError(
-                            f"Task {task_id} has invalid durable pending "
-                            f"approval ID: {pending_id}"
-                        ) from exc
-                    if (
-                        pending_action.task_id != task_id
-                        or pending_action.status != ApprovalStatus.APPROVED
-                        or pending_action.action_type == "PLAN_APPROVAL"
-                    ):
-                        raise RecoveryError(
-                            f"Task {task_id} has waiting execution progress "
-                            "but its action approval is not approved"
-                        )
-                if progress["status"] not in {
-                    "RUNNING", "WAITING_FOR_APPROVAL", "IN_PROGRESS",
-                    "COMPLETED", "FAILED",
-                }:
-                    raise RecoveryError(
-                        f"Task {task_id} has unknown durable execution "
-                        f"status: {progress['status']}"
-                    )
-                unresolved_tasks.append(
-                    UnresolvedTask(
-                        task_id=task_id,
-                        status=task.status,
-                        reason=(
-                            "Durable plan progress is "
-                            f"{progress['status']}; task verification/review "
-                            "may still be incomplete. Continue explicitly "
-                            "through Orchestrator; startup recovery does "
-                            "not execute tools."
-                        ),
-                    )
-                )
+            if progress is None:
+                unresolved_tasks.append(UnresolvedTask(
+                    task_id, task.status,
+                    "Task is RUNNING but has no durable plan progress.",
+                ))
                 continue
 
             try:
-                executions = (
-                    self.execution_recorder.get_executions_for_task(task_id)
-                )
-            except (ValueError, KeyError, TypeError) as exc:
-                raise RecoveryError(
-                    f"Task {task_id} has invalid execution records: {exc}"
-                ) from exc
-
-            if not executions:
-                unresolved_tasks.append(
-                    UnresolvedTask(
-                        task_id=task_id,
-                        status=task.status,
-                        reason=(
-                            "Task is RUNNING but has no recorded executions; "
-                            "its outcome cannot be inferred."
-                        ),
-                    )
-                )
+                self._validate_plan_provenance(task_id, progress)
+            except (RecoveryError, KeyError, TypeError):
+                unresolved_tasks.append(UnresolvedTask(
+                    task_id, task.status,
+                    "Durable progress has no valid approved-plan provenance.",
+                ))
                 continue
 
-            for index, execution in enumerate(executions):
+            status = progress.get("status")
+            if status == "WAITING_FOR_APPROVAL":
+                pending_id = progress.get("pending_approval_id")
                 try:
-                    self._validate_execution(
-                        execution,
-                        is_latest=index == len(executions) - 1,
-                    )
-                except RecoveryError as exc:
-                    raise RecoveryError(
-                        f"Task {task_id}: {exc}"
-                    ) from exc
-                except (ValueError, KeyError, TypeError) as exc:
-                    raise RecoveryError(
-                        f"Task {task_id} has invalid execution "
-                        f"{execution.execution_id}: {exc}"
-                    ) from exc
-
-            latest_execution = executions[-1]
-
-            if latest_execution.status == ExecutionStatus.SUCCEEDED:
-                try:
-                    self.state_manager.transition(
-                        task_id,
-                        TaskStatus.SUCCEEDED,
-                    )
-                except ValueError as exc:
-                    raise RecoveryError(
-                        f"Could not recover task {task_id}: {exc}"
-                    ) from exc
-
-                recovered_task_ids.append(task_id)
+                    pending_action = self.approval_manager.get_approval(pending_id)
+                except (KeyError, ValueError):
+                    pending_action = None
+                if (
+                    pending_action is None
+                    or pending_action.task_id != task_id
+                    or pending_action.status != ApprovalStatus.APPROVED
+                    or pending_action.action_type == "PLAN_APPROVAL"
+                ):
+                    unresolved_tasks.append(UnresolvedTask(
+                        task_id, task.status,
+                        "The waiting action approval is missing or its approved provenance does not match.",
+                    ))
+                    continue
+            elif status not in {"RUNNING", "IN_PROGRESS", "COMPLETED"}:
+                unresolved_tasks.append(UnresolvedTask(
+                    task_id, task.status,
+                    f"Unsupported durable progress state for continuation: {status}.",
+                ))
                 continue
 
-            reason = (
-                "The latest execution is FAILED; a failed attempt does "
-                "not prove that the task itself is terminal."
-                if latest_execution.status == ExecutionStatus.FAILED
-                else (
-                    "The latest execution is still RUNNING; its external "
-                    "effect may be incomplete or uncertain."
-                )
-            )
-            unresolved_tasks.append(
-                UnresolvedTask(
-                    task_id=task_id,
-                    status=task.status,
-                    reason=reason,
-                )
-            )
+            unresolved_tasks.append(UnresolvedTask(
+                task_id, task.status,
+                f"Durable plan progress is {status}; continuation requires an explicit user action.",
+            ))
 
         return RecoveryResult(
             recovered_task_ids=tuple(recovered_task_ids),
-            waiting_for_approval_task_ids=tuple(
-                waiting_for_approval_task_ids
-            ),
+            waiting_for_approval_task_ids=tuple(waiting_for_approval_task_ids),
             unresolved_tasks=tuple(unresolved_tasks),
         )
