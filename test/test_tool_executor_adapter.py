@@ -2,9 +2,12 @@ import json
 
 import pytest
 
+from local_agent.agents.model_planner import ModelPlanner
+from local_agent.agents.model_reviewer import ModelReviewer
 from local_agent.agents.stubs import StubPlanner
 from local_agent.agents.tool_executor_adapter import ToolExecutorAdapter
 from local_agent.approval_manager import ApprovalManager
+from local_agent.context_manager import ContextManager
 from local_agent.execution.models import ToolExecutionResult, ToolExecutionStatus
 from local_agent.execution.recorder import ExecutionRecorder
 from local_agent.execution.tool_executor import ToolExecutor
@@ -15,6 +18,7 @@ from local_agent.execution.verification import (
     VerificationReport,
     VerificationStatus,
 )
+from local_agent.model_router import ModelRouter
 from local_agent.models.agent import ReviewResult
 from local_agent.models.plan import Plan
 from local_agent.orchestrator import Orchestrator
@@ -1529,5 +1533,195 @@ def test_resume_pending_action_blocks_when_prepared_invocation_is_missing(
         assert resumed.success is False
         assert "prepared invocation" in resumed.errors[0].lower()
         assert tools["create_file"].calls == []
+    finally:
+        close_environment(environment)
+
+
+class RaisingModelReviewer:
+    def review(self, plan, result):
+        raise RuntimeError("local model reviewer failed")
+
+
+class RejectingModelReviewer:
+    def review(self, plan, result):
+        return ReviewResult(
+            approved=False,
+            feedback="The plan needs revision",
+        )
+
+
+class RaisingRevisionPlanner(StubPlanner):
+    def revise_plan(self, task, previous_plan, feedback):
+        raise RuntimeError("local model planner revision failed")
+
+
+def _execute_approved_plan_until_model_failure(
+    environment,
+    *,
+    planner,
+    reviewer,
+):
+    state, approvals, _, tools, adapter, _ = environment
+    orchestrator = Orchestrator(
+        state_manager=state,
+        approval_manager=approvals,
+        planner=planner,
+        executor=adapter,
+        reviewer=reviewer,
+        verification_executor=PassingVerificationExecutor(),
+    )
+
+    plan_approval = orchestrator.prepare_task("Create a test file")
+    approvals.approve(plan_approval.approval_id)
+
+    waiting = orchestrator.execute_approved_plan(plan_approval.approval_id)
+    assert waiting.waiting_for_approval is True
+    approvals.approve(waiting.pending_approval_id)
+
+    with pytest.raises(RuntimeError, match="local model"):
+        orchestrator.execute_approved_plan(plan_approval.approval_id)
+
+    progress = state.get_execution_progress(plan_approval.task_id)
+    assert progress is not None
+    assert progress["status"] == "COMPLETED"
+    assert tools["create_file"].calls == [
+        {"path": "test.txt", "content": "test"}
+    ]
+
+    # The task is terminal FAILED, so a repeated Orchestrator call is rejected
+    # before the adapter can dispatch any previously completed invocation.
+    with pytest.raises(ValueError, match="Task is not in a state"):
+        orchestrator.execute_approved_plan(plan_approval.approval_id)
+    assert tools["create_file"].calls == [
+        {"path": "test.txt", "content": "test"}
+    ]
+
+    return plan_approval.task_id
+
+
+def test_reviewer_failure_preserves_completed_execution_evidence(tmp_path):
+    environment = build_environment(tmp_path)
+    state, approvals, recorder, tools, _adapter, _ = environment
+
+    try:
+        task_id = _execute_approved_plan_until_model_failure(
+            environment,
+            planner=StubPlanner(),
+            reviewer=RaisingModelReviewer(),
+        )
+
+        progress = state.get_execution_progress(task_id)
+        assert progress is not None
+        assert progress["status"] == "COMPLETED"
+        assert len(recorder.get_executions_for_task(task_id)) == 1
+
+        # Startup recovery classifies FAILED as terminal and does not dispatch.
+        from local_agent.recovery_manager import RecoveryManager
+
+        RecoveryManager(state, recorder, approvals).recover()
+        assert tools["create_file"].calls == [
+            {"path": "test.txt", "content": "test"}
+        ]
+    finally:
+        close_environment(environment)
+
+
+def test_revision_failure_preserves_completed_execution_evidence(tmp_path):
+    environment = build_environment(tmp_path)
+    state, _, recorder, tools, _, _ = environment
+
+    try:
+        task_id = _execute_approved_plan_until_model_failure(
+            environment,
+            planner=RaisingRevisionPlanner(),
+            reviewer=RejectingModelReviewer(),
+        )
+
+        progress = state.get_execution_progress(task_id)
+        assert progress is not None
+        assert progress["status"] == "COMPLETED"
+        assert len(recorder.get_executions_for_task(task_id)) == 1
+        assert tools["create_file"].calls == [
+            {"path": "test.txt", "content": "test"}
+        ]
+    finally:
+        close_environment(environment)
+
+
+class QueueModelClient:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def complete(self, *, model, messages, **kwargs):
+        self.calls.append({"model": model, "messages": messages})
+        return self.responses.pop(0)
+
+
+def test_fake_model_agents_complete_approval_execution_verification_review_flow(
+    tmp_path,
+):
+    environment = build_environment(tmp_path)
+    state, approvals, _, tools, adapter, _ = environment
+    plan_response = json.dumps({
+        "summary": "Create a file",
+        "steps": [{
+            "description": "Create result file",
+            "action": "create_file",
+            "parameters": {"path": "result.txt", "content": "hello"},
+        }],
+        "verification_criteria": [{
+            "id": "tests",
+            "type": "pytest",
+            "description": "Run required tests",
+            "required": True,
+            "parameters": {},
+        }],
+    })
+    client = QueueModelClient([
+        plan_response,
+        '{"approved":true,"feedback":"Execution and verification accepted"}',
+    ])
+    router = ModelRouter({
+        "planner": "shared-local-model",
+        "reviewer": "shared-local-model",
+    })
+    orchestrator = Orchestrator(
+        state_manager=state,
+        approval_manager=approvals,
+        planner=ModelPlanner(client, router, ContextManager()),
+        executor=adapter,
+        reviewer=ModelReviewer(client, router, ContextManager()),
+        verification_executor=PassingVerificationExecutor(),
+    )
+
+    try:
+        plan_approval = orchestrator.prepare_task("Create result.txt")
+        assert plan_approval.action_type == "PLAN_APPROVAL"
+        assert plan_approval.status.value == "PENDING"
+        approvals.approve(plan_approval.approval_id)
+
+        waiting = orchestrator.execute_approved_plan(plan_approval.approval_id)
+        assert waiting.waiting_for_approval is True
+        assert waiting.pending_approval_id is not None
+        assert tools["create_file"].calls == []
+
+        action_approval = approvals.get_approval(waiting.pending_approval_id)
+        assert action_approval.action_type == "CREATE_FILE"
+        approvals.approve(action_approval.approval_id)
+
+        review = orchestrator.execute_approved_plan(plan_approval.approval_id)
+
+        assert isinstance(review, ReviewResult)
+        assert review.approved is True
+        assert review.verification_report.all_required_passed is True
+        assert state.get_state(plan_approval.task_id) == TaskStatus.SUCCEEDED
+        assert tools["create_file"].calls == [
+            {"path": "result.txt", "content": "hello"}
+        ]
+        assert [call["model"] for call in client.calls] == [
+            "shared-local-model",
+            "shared-local-model",
+        ]
     finally:
         close_environment(environment)

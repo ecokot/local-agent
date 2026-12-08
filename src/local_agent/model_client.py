@@ -26,6 +26,10 @@ class ModelResponseError(ModelClientError):
     """The model returned an invalid response."""
 
 
+MAX_INPUT_CHARS = 64_000
+MAX_RESPONSE_CHARS = 32_000
+
+
 class ModelClient:
     def __init__(
         self,
@@ -52,6 +56,19 @@ class ModelClient:
 
         if not messages:
             raise ValueError("Messages cannot be empty")
+        if any(
+            not isinstance(message, dict)
+            or not isinstance(message.get("role"), str)
+            or not isinstance(message.get("content"), str)
+            for message in messages
+        ):
+            raise ModelRequestError(
+                "Every message must contain string role and content"
+            )
+        if sum(len(message["content"]) for message in messages) > MAX_INPUT_CHARS:
+            raise ModelRequestError(
+                "Model input exceeds the configured character limit"
+            )
 
         try:
             response = self.client.chat.completions.create(
@@ -77,6 +94,10 @@ class ModelClient:
 
         if not isinstance(content, str) or not content.strip():
             raise ModelResponseError("Model returned empty content")
+        if len(content) > MAX_RESPONSE_CHARS:
+            raise ModelResponseError(
+                "Model response exceeds the configured character limit"
+            )
 
         return content
 
