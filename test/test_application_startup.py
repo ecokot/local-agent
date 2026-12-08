@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import pytest
 
 import local_agent
-from local_agent.model_config import ModelSettings
 from local_agent.recovery_manager import (
     RecoveryError,
     RecoveryResult,
