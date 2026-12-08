@@ -244,7 +244,11 @@ class UserInterface:
                 self.orchestrator.reject_plan(plan_approval.approval_id)
                 print("План отклонён. Задача отменена.")
                 return
-            self.approval_manager.approve(plan_approval.approval_id)
+            try:
+                self.approval_manager.approve(plan_approval.approval_id)
+            except Exception:
+                print("Не удалось применить решение по плану; выполнение не запускалось.")
+                return
 
         elif kind == "action":
             action = context["action_approval"]
@@ -265,7 +269,11 @@ class UserInterface:
                 self.orchestrator.clear_execution_progress(task_id)
                 print("Действие отменено. Задача отменена.")
                 return
-            self.approval_manager.approve(action.approval_id)
+            try:
+                self.approval_manager.approve(action.approval_id)
+            except Exception:
+                print("Не удалось применить решение по действию; выполнение не запускалось.")
+                return
 
         else:
             print("\nСохранённый одобренный план:")
@@ -290,7 +298,14 @@ class UserInterface:
 
     def _continue_approved_plan(self, approval_id: str) -> None:
         while True:
-            result = self.orchestrator.execute_approved_plan(approval_id)
+            try:
+                result = self.orchestrator.execute_approved_plan(approval_id)
+            except Exception:
+                print(
+                    "Продолжение завершилось ошибкой. "
+                    "Задача не объявляется успешно завершённой."
+                )
+                return
 
             while (
                 isinstance(result, ExecutionResult)
@@ -322,7 +337,14 @@ class UserInterface:
                     print("Действие отменено. Задача отменена.")
                     return
                 self.approval_manager.approve(pending.approval_id)
-                result = self.orchestrator.execute_approved_plan(approval_id)
+                try:
+                    result = self.orchestrator.execute_approved_plan(approval_id)
+                except Exception:
+                    print(
+                        "Продолжение завершилось ошибкой. "
+                        "Задача не объявляется успешно завершённой."
+                    )
+                    return
 
             if isinstance(result, Approval):
                 approval_id = result.approval_id
