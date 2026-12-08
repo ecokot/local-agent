@@ -6,8 +6,8 @@ from local_agent.agents.model_planner import ModelPlanner
 from local_agent.agents.model_reviewer import ModelReviewer
 from local_agent.agents.stubs import StubPlanner
 from local_agent.agents.tool_executor_adapter import ToolExecutorAdapter
-from local_agent.context_manager import ContextManager
 from local_agent.approval_manager import ApprovalManager
+from local_agent.context_manager import ContextManager
 from local_agent.execution.models import ToolExecutionResult, ToolExecutionStatus
 from local_agent.execution.recorder import ExecutionRecorder
 from local_agent.execution.tool_executor import ToolExecutor
@@ -18,13 +18,12 @@ from local_agent.execution.verification import (
     VerificationReport,
     VerificationStatus,
 )
+from local_agent.model_router import ModelRouter
 from local_agent.models.agent import ReviewResult
 from local_agent.models.plan import Plan
-from local_agent.model_router import ModelRouter
 from local_agent.orchestrator import Orchestrator
 from local_agent.state_manager import StateManager, TaskStatus
 from local_agent.user_interface import UserInterface
-
 
 class PassingVerificationExecutor:
     def execute(self, plan):
