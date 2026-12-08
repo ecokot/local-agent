@@ -406,6 +406,7 @@ class Orchestrator:
                     action.task_id != task_id
                     or action.status != ApprovalStatus.APPROVED
                     or action.action_type == "PLAN_APPROVAL"
+                    or not self._approval_hash_matches(action)
                 ):
                     return blocked(
                         (
