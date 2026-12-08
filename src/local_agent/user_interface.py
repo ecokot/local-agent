@@ -1,4 +1,11 @@
+import json
+import re
+import sqlite3
+import uuid
+from typing import Any
+
 from local_agent.approval_manager import ApprovalManager
+from local_agent.execution.recorder import ExecutionRecorder
 from local_agent.execution.verification import VerificationReport
 from local_agent.models.agent import ExecutionResult, ReviewResult
 from local_agent.models.approval import Approval
@@ -8,29 +15,197 @@ from local_agent.state_manager import TaskStatus
 
 
 class UserInterface:
+    _SECRET_KEY = re.compile(
+        r"(password|token|secret|api[_-]?key)",
+        re.IGNORECASE,
+    )
+
     def __init__(
         self,
         orchestrator: Orchestrator,
         approval_manager: ApprovalManager,
+        execution_recorder: ExecutionRecorder | None = None,
     ) -> None:
         self.orchestrator = orchestrator
         self.approval_manager = approval_manager
+        self.execution_recorder = execution_recorder
 
     def run(self) -> None:
         print("Local Agent")
-        print("Введите задачу или 'exit' для выхода.")
-
         while True:
-            description = input("\nЗадача: ").strip()
+            try:
+                print(
+                    "\nГлавное меню:"
+                    "\n1. Новая задача"
+                    "\n2. Список задач"
+                    "\n3. Просмотр задачи по ID"
+                    "\n4. Выход"
+                )
+                choice = input("Выберите пункт: ").strip()
+                if choice == "1":
+                    self._create_task()
+                elif choice == "2":
+                    self._show_tasks()
+                elif choice == "3":
+                    self._open_task()
+                elif choice == "4":
+                    print("Выход.")
+                    return
+                else:
+                    print("Неизвестная команда. Введите число от 1 до 4.")
+            except (EOFError, KeyboardInterrupt):
+                print("\nВвод прерван. Выход без принятия решений.")
+                return
 
-            if description.lower() == "exit":
-                break
+    def _create_task(self) -> None:
+        description = input("Описание задачи: ").strip()
+        if not description:
+            print("Задача не может быть пустой.")
+            return
+        self._run_task(description)
 
-            if not description:
-                print("Задача не может быть пустой.")
-                continue
+    def _show_tasks(self) -> None:
+        try:
+            tasks = self.orchestrator.state_manager.get_tasks()
+        except sqlite3.Error as exc:
+            print(f"Не удалось получить список задач: {exc}")
+            return
 
-            self._run_task(description)
+        if not tasks:
+            print("Список задач пуст.")
+            return
+
+        print("\nСписок задач:")
+        for task in tasks:
+            print(
+                f"- ID: {task.task_id} | "
+                f"Статус: {task.status.value} | "
+                f"Описание: {task.description}"
+            )
+
+    def _open_task(self) -> None:
+        task_id = input("ID задачи (Enter — назад): ").strip()
+        if not task_id:
+            return
+        try:
+            uuid.UUID(task_id)
+        except ValueError:
+            print("Некорректный ID задачи. Ожидается UUID.")
+            return
+        self._show_task_details(task_id)
+
+    def _show_task_details(self, task_id: str) -> None:
+        state_manager = self.orchestrator.state_manager
+        try:
+            task = state_manager.get_task(task_id)
+        except ValueError:
+            print(f"Задача с ID {task_id} не найдена.")
+            return
+        except sqlite3.Error as exc:
+            print(f"Не удалось прочитать задачу: {exc}")
+            return
+
+        print("\nДетали задачи:")
+        print(f"ID: {task.task_id}")
+        print(f"Описание: {task.description}")
+        print(f"Статус: {task.status.value}")
+
+        reviews = state_manager.get_review_history(task_id)
+        print("\nИстория ревью:")
+        if not reviews:
+            print("Записей ревью нет.")
+        else:
+            for review in reviews:
+                decision = "одобрено" if review["approved"] else "не одобрено"
+                print(
+                    f"- Пересмотр {review['revision']}: {decision}; "
+                    f"дата: {review['created_at']}"
+                )
+                if review["feedback"]:
+                    print(f"  Комментарий: {review['feedback']}")
+
+        progress = state_manager.get_execution_progress(task_id)
+        print("\nПрогресс:")
+        if progress is None:
+            print("Сохранённый прогресс отсутствует.")
+        else:
+            print(f"- Статус: {progress['status']}")
+            print(f"- Ревизия плана: {progress['revision']}")
+            print(f"- Следующий шаг: {progress['next_step']}")
+            print(f"- Обновлено: {progress['updated_at']}")
+
+        print("\nОжидающие подтверждения:")
+        approvals = self.approval_manager.get_pending_approvals(task_id)
+        pending = approvals
+        if not pending:
+            print("Ожидающих подтверждений нет.")
+        else:
+            for approval in pending:
+                print(
+                    f"- ID: {approval.approval_id}; "
+                    f"тип: {approval.action_type}; "
+                    f"создано: {approval.created_at.isoformat()}"
+                )
+                if approval.action_type == "PLAN_APPROVAL":
+                    print(
+                        "  Ожидает решения по плану "
+                        f"(ревизия {approval.parameters.get('revision', 0)})."
+                    )
+                else:
+                    print(
+                        "  Параметры: "
+                        f"{self._format_safe_value(approval.parameters)}"
+                    )
+        print("Просмотр не изменяет состояние задачи и не запускает выполнение.")
+
+        print("\nИстория выполнений:")
+        if self.execution_recorder is None:
+            print("ExecutionRecorder не подключён; история недоступна.")
+            return
+        executions = self.execution_recorder.get_executions_for_task(task_id)
+        if not executions:
+            print("Выполнений нет.")
+            return
+        for execution in executions:
+            print(
+                f"- ID: {execution.execution_id}; "
+                f"статус: {execution.status.value}; "
+                f"начато: {execution.started_at}; "
+                f"завершено: {execution.finished_at or '—'}"
+            )
+            events = self.execution_recorder.get_events(
+                execution.execution_id
+            )
+            for event in events:
+                if "FAIL" in str(event.event_type).upper():
+                    print(
+                        f"  Ошибка зафиксирована: {event.event_type} "
+                        f"({event.timestamp})"
+                    )
+
+    @classmethod
+    def _mask_sensitive(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                key: (
+                    "***REDACTED***"
+                    if cls._SECRET_KEY.search(str(key))
+                    else cls._mask_sensitive(item)
+                )
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [cls._mask_sensitive(item) for item in value]
+        return value
+
+    @classmethod
+    def _format_safe_value(cls, value: Any) -> str:
+        return json.dumps(
+            cls._mask_sensitive(value),
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        )
 
     def _run_task(self, description: str) -> None:
         plan_approval = self.orchestrator.prepare_task(description)
@@ -38,11 +213,15 @@ class UserInterface:
         while True:
             self._show_plan(plan_approval)
 
-            answer = input(
-                "\nВыполнить этот план? [y/n]: "
-            ).strip().lower()
+            while True:
+                answer = input(
+                    "\nВыполнить этот план? [y/n]: "
+                ).strip().lower()
+                if answer in {"y", "n"}:
+                    break
+                print("Введите y для одобрения или n для отклонения.")
 
-            if answer != "y":
+            if answer == "n":
                 self.orchestrator.reject_plan(plan_approval.approval_id)
                 print("\nПлан отклонён. Задача отменена.")
                 return
@@ -62,11 +241,18 @@ class UserInterface:
 
                 print("\nТребуется подтверждение действия:")
                 print(f"   Тип: {pending.action_type}")
-                print(f"   Параметры: {pending.parameters}")
+                print(
+                    "   Параметры: "
+                    f"{self._format_safe_value(pending.parameters)}"
+                )
 
-                decision = input(
-                    "Разрешить действие? [y/n/c] "
-                ).strip().lower()
+                while True:
+                    decision = input(
+                        "Разрешить действие? [y/n/c]: "
+                    ).strip().lower()
+                    if decision in {"y", "n", "c"}:
+                        break
+                    print("Введите y, n или c.")
 
                 if decision == "y":
                     self.approval_manager.approve(pending.approval_id)
@@ -130,10 +316,7 @@ class UserInterface:
                 return
 
             print("\nВыполнение не завершено успешно.")
-            if result.output:
-                print(result.output)
-            for error in result.errors:
-                print(f"Ошибка: {error}")
+            print(f"Зафиксировано ошибок: {len(result.errors)}")
             return
 
     @staticmethod
@@ -157,8 +340,8 @@ class UserInterface:
             f"{'пройдены' if report.all_required_passed else 'не пройдены'}"
         )
 
-    @staticmethod
-    def _show_plan(plan_approval: Approval) -> None:
+    @classmethod
+    def _show_plan(cls, plan_approval: Approval) -> None:
         plan = Plan.model_validate(plan_approval.parameters["plan"])
 
         revision = plan_approval.parameters.get("revision", 0)
@@ -173,7 +356,6 @@ class UserInterface:
         for index, step in enumerate(plan.steps, start=1):
             print(f"\n{index}. {step.description}")
             print(f"   Действие: {step.action}")
-            print(f"   Параметры: {step.parameters}")
 
         print("\nКритерии проверки:")
         for index, criterion in enumerate(
@@ -186,6 +368,3 @@ class UserInterface:
                 f"   {index}. [{criterion.id}] {criterion.description} "
                 f"({criterion.type}; {requirement})"
             )
-            parameters = criterion.parameters.model_dump(mode="json")
-            if parameters:
-                print(f"      Параметры: {parameters}")

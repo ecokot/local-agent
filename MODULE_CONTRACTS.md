@@ -822,20 +822,22 @@ ToolExecutorAdapter — реализация контракта Executor для 
 
 **Файл:** src/local_agent/user_interface.py
 
-**Тесты:** прямой отдельный тестовый файл для UserInterface в текущем наборе не обнаружен; поведение CLI следует проверять через тесты Orchestrator и при необходимости добавлять целевые тесты UI.
+**Тесты:** test/test_user_interface.py.
 
 Конструктор:
 
-- __init__(orchestrator: Orchestrator, approval_manager: ApprovalManager) -> None
+- __init__(orchestrator: Orchestrator, approval_manager: ApprovalManager, execution_recorder: ExecutionRecorder | None = None) -> None. ExecutionRecorder передаётся приложением для read-only просмотра истории выполнений; None оставляет этот раздел недоступным для изолированных UI-сценариев.
 
 Методы:
 
-- run() -> None
-- _run_task(description: str) -> None — внутренний обработчик задачи.
+- run() -> None — главное меню: новая задача, список задач, просмотр задачи по ID, выход. EOF и KeyboardInterrupt завершают UI без принятия решений.
+- _run_task(description: str) -> None — внутренний обработчик существующего Orchestrator approval/execution flow.
+- _show_tasks() — read-only список задач через StateManager.get_tasks().
+- _show_task_details(task_id) — read-only просмотр задачи, review history, execution progress, pending approvals и безопасной сводки executions/events.
 
-Назначение: пользовательский интерфейс поверх Orchestrator и ApprovalManager. UI не должен самостоятельно менять SQLite или исполнять план в обход этих компонентов.
+Назначение: тонкий пользовательский интерфейс поверх Orchestrator и существующих read API StateManager, ApprovalManager и ExecutionRecorder. UI не выполняет прямые SQL-запросы и не меняет состояние при просмотре.
 
-Ограничения: это интерфейс взаимодействия, а не слой политик безопасности. Не считать, что сам факт наличия CLI обеспечивает подтверждение каждого отдельного инструмента.
+Ограничения: просмотр pending approval не принимает решение и не запускает выполнение. UI не выводит raw event payloads, произвольные параметры плана или tool outputs; параметры отдельного pending action отображаются только как часть явного approval prompt и с маскированием секретов. Это интерфейс взаимодействия, а не слой политик безопасности.
 ## 4. Модели данных, типы и протоколы
 
 ### 4.1 Pydantic-модели
@@ -1065,6 +1067,7 @@ ExecutionRecorder поддерживает несколько Execution для �
 
 | Тестовый файл                                          | Что покрывает                                                                                                                    |
 |--------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------|
+| test/test_user_interface.py                           | Главное меню, создание задачи, безопасный просмотр задач, approvals, история выполнений и обработка прерываний. |
 | test/test_agent_models.py                              | Валидация ExecutionResult и ReviewResult.                                                                                        |
 | test/test_agent_protocols.py                           | Совместимость объектов с Protocol-контрактами агентов.                                                                           |
 | test/test_agent_stubs.py                               | Поведение тестовых Planner/Executor/Reviewer.                                                                                    |
