@@ -23,12 +23,12 @@ from local_agent.execution.workspace import Workspace
 from local_agent.model_client import ModelClient
 from local_agent.model_config import ModelSettings
 from local_agent.model_router import ModelRouter
+from local_agent.orchestrator import Orchestrator
 from local_agent.path_config import (
     ApplicationPaths,
     PathConfigurationError,
     load_application_paths,
 )
-from local_agent.orchestrator import Orchestrator
 from local_agent.recovery_manager import RecoveryManager
 from local_agent.state_manager import StateManager
 from local_agent.user_interface import UserInterface
