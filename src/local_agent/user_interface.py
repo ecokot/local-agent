@@ -247,7 +247,10 @@ class UserInterface:
             try:
                 self.approval_manager.approve(plan_approval.approval_id)
             except Exception:
-                print("Не удалось применить решение по плану; выполнение не запускалось.")
+                print(
+                    "Не удалось применить решение по плану; "
+                    "выполнение не запускалось."
+                )
                 return
 
         elif kind == "action":
@@ -272,7 +275,10 @@ class UserInterface:
             try:
                 self.approval_manager.approve(action.approval_id)
             except Exception:
-                print("Не удалось применить решение по действию; выполнение не запускалось.")
+                print(
+                    "Не удалось применить решение по действию; "
+                    "выполнение не запускалось."
+                )
                 return
 
         else:
