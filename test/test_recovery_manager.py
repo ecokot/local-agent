@@ -763,36 +763,51 @@ def _save_recovery_progress(
         separators=(",", ":"),
     )
     plan_hash = hashlib.sha256(plan_json.encode("utf-8")).hexdigest()
+    step = plan.steps[0]
+    signature = [
+        step.action,
+        json.dumps(
+            step.parameters, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"),
+        ),
+    ]
+    if status == "COMPLETED":
+        next_step = 1
+        step_state = {
+            "status": "COMPLETED",
+            "signature": signature,
+            "result": {
+                "step_index": 0,
+                "description": step.description,
+                "action": step.action,
+                "parameters": step.parameters,
+                "execution_id": "test-execution",
+                "invocation_id": "test-invocation",
+                "result": {"ok": True},
+            },
+        }
+    else:
+        next_step = 0
+        step_state = {
+            "status": (
+                "WAITING_FOR_APPROVAL" if status == "WAITING_FOR_APPROVAL"
+                else "IN_PROGRESS" if status == "IN_PROGRESS"
+                else "NOT_STARTED"
+            ),
+            "signature": signature,
+            "invocation_id": "test-invocation",
+            "result": None,
+        }
     state_manager.save_execution_progress(task_id, {
         "approval_id": approval.approval_id,
         "revision": approval.parameters["revision"],
         "plan_json": plan_json,
         "plan_hash": plan_hash,
-        "next_step": 0,
-        "steps_json": json.dumps([
-            {
-                "status": (
-                    "WAITING_FOR_APPROVAL" if status == "WAITING_FOR_APPROVAL"
-                    else "IN_PROGRESS" if status == "IN_PROGRESS"
-                    else "NOT_STARTED"
-                ),
-                "signature": [
-                    plan.steps[0].action,
-                    json.dumps(
-                        plan.steps[0].parameters,
-                        ensure_ascii=False,
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    ),
-                ],
-                "invocation_id": "test-invocation",
-                "result": None,
-            }
-        ]),
+        "next_step": next_step,
+        "steps_json": json.dumps([step_state]),
         "status": status,
         "pending_approval_id": pending_approval_id,
     })
-
 
 def _recovery_plan():
     return Plan(
