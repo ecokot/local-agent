@@ -1,6 +1,7 @@
 import json
 
 import pytest
+
 from local_agent.agents.model_planner import (
     MAX_AGENT_CONTEXT_CHARS,
     MAX_AGENT_RESPONSE_CHARS,
