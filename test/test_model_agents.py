@@ -201,8 +201,6 @@ def test_model_reviewer_requires_python_verification_report():
         ModelRouter({"planner": "model", "reviewer": "model"}),
         ContextManager(),
     )
-    from local_agent.models.plan import Plan
-
     with pytest.raises(ModelResponseError, match="VerificationReport"):
         reviewer.review(
             Plan.model_validate_json(PLAN_JSON),
