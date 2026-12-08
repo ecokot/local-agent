@@ -198,6 +198,18 @@ class ToolExecutor:
             ),
         }
 
+    def get_invocation(
+            self,
+            task_id: str,
+            invocation_id: str,
+            tool_name: str,
+            parameters: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Read an invocation without dispatching or changing its state."""
+        return self._execution_recorder.get_invocation(
+            task_id, invocation_id, tool_name, parameters
+        )
+
     def execute(
             self,
             task_id: str,
