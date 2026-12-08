@@ -537,6 +537,17 @@ def patch_application_startup(monkeypatch, recovery_fails=False):
         timeout=120.0,
         models={"planner": "test-model", "reviewer": "test-model"},
     )
+    fake_paths = SimpleNamespace(
+        database_path=FakePath("database", "agent.db"),
+        trace_directory=FakePath("traces"),
+        workspace_path=FakePath("workspace"),
+        create_directories=lambda: None,
+    )
+    monkeypatch.setattr(
+        local_agent.ApplicationPaths,
+        "defaults",
+        classmethod(lambda cls, _project_root: fake_paths),
+    )
     monkeypatch.setattr(local_agent, "Path", FakePath)
     monkeypatch.setattr(local_agent, "StateManager", FakeStateManager)
     monkeypatch.setattr(local_agent, "ApprovalManager", FakeApprovalManager)
