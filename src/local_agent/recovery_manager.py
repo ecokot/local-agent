@@ -165,6 +165,15 @@ class RecoveryManager:
             or self._plan_hash(stored_plan) != progress["plan_hash"]
         ):
             raise RecoveryError("source approved plan does not match durable snapshot")
+        try:
+            states = json.loads(progress["steps_json"])
+            from local_agent.agents.tool_executor_adapter import ToolExecutorAdapter
+
+            ToolExecutorAdapter._validate_persisted_state(
+                progress, stored_plan, states
+            )
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise RecoveryError("durable step progress is invalid") from exc
 
     def recover(self) -> RecoveryResult:
         recovered_task_ids: list[str] = []
