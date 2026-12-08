@@ -1,12 +1,11 @@
-from __future__ import annotations
-
-import math
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+
+
+from __future__ import annotations
 from urllib.parse import urlsplit
-
-
+import math
+import os
 DEFAULT_BASE_URL = "http://localhost:1235/v1"
 DEFAULT_API_KEY = "lm-studio"
 DEFAULT_TIMEOUT = 120.0
