@@ -752,7 +752,7 @@ def test_durable_plan_progress_prevents_recovering_single_tool_as_task_success(
 
 def _save_recovery_progress(
     state_manager, task_id, approval, plan, *,
-    status, pending_approval_id=None,
+    status, pending_approval_id=None, execution_recorder=None,
 ):
     plan_json = json.dumps(
         plan.model_dump(mode="json"),
@@ -796,6 +796,10 @@ def _save_recovery_progress(
             "invocation_id": "test-invocation",
             "result": None,
         }
+    if status == "WAITING_FOR_APPROVAL" and execution_recorder is not None:
+        execution_recorder.prepare_invocation(
+            task_id, "test-invocation", step.action, step.parameters
+        )
     state_manager.save_execution_progress(task_id, {
         "approval_id": approval.approval_id,
         "revision": approval.parameters["revision"],
@@ -845,7 +849,7 @@ def test_recovery_accepts_initial_pending_plan_approval(components):
 def test_recovery_accepts_pending_action_approval_with_durable_waiting_progress(
     components,
 ):
-    state, _, recovery = components
+    state, recorder, recovery = components
     task_id = state.create_task("Waiting action")
     plan = _recovery_plan()
     plan_approval = recovery.approval_manager.request_approval(
@@ -860,6 +864,7 @@ def test_recovery_accepts_pending_action_approval_with_durable_waiting_progress(
         state, task_id, plan_approval, plan,
         status="WAITING_FOR_APPROVAL",
         pending_approval_id=action.approval_id,
+        execution_recorder=recorder,
     )
 
     result = recovery.recover()
