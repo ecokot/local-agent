@@ -516,6 +516,13 @@ def patch_application_startup(monkeypatch, recovery_fails=False):
                 raise RuntimeError("recovery failed")
             return SimpleNamespace(unresolved_tasks=[])
 
+    class FakeModelClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def close(self):
+            pass
+
     class FakeUserInterface:
         def __init__(self, **kwargs):
             events.append("ui-created")
@@ -524,18 +531,29 @@ def patch_application_startup(monkeypatch, recovery_fails=False):
         def run(self):
             events.append("ui-run")
 
+    settings = SimpleNamespace(
+        base_url="http://localhost:1235/v1",
+        api_key="test-key",
+        timeout=120.0,
+        models={"planner": "test-model", "reviewer": "test-model"},
+    )
     monkeypatch.setattr(local_agent, "Path", FakePath)
     monkeypatch.setattr(local_agent, "StateManager", FakeStateManager)
     monkeypatch.setattr(local_agent, "ApprovalManager", FakeApprovalManager)
     monkeypatch.setattr(local_agent, "ExecutionRecorder", FakeExecutionRecorder)
     monkeypatch.setattr(local_agent, "RecoveryManager", FakeRecoveryManager)
-    monkeypatch.setattr(local_agent, "get_stub_agents", lambda: (object(), object(), object()))
-    monkeypatch.setattr(local_agent, "Workspace", lambda *args, **kwargs: object())
-    monkeypatch.setattr(local_agent, "ExecutionBackend", lambda *args, **kwargs: object())
-    monkeypatch.setattr(local_agent, "RunCommandTool", lambda *args, **kwargs: object())
-    monkeypatch.setattr(local_agent, "RunTestsTool", lambda *args, **kwargs: object())
-    monkeypatch.setattr(local_agent, "VerificationExecutor", lambda *args, **kwargs: object())
-    monkeypatch.setattr(local_agent, "Orchestrator", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        local_agent.ModelSettings,
+        "from_env",
+        classmethod(lambda cls: settings),
+    )
+    monkeypatch.setattr(local_agent, "ModelClient", FakeModelClient)
+    monkeypatch.setattr(local_agent, "ModelRouter", lambda models: object())
+    monkeypatch.setattr(
+        local_agent,
+        "_build_orchestrator",
+        lambda **kwargs: object(),
+    )
     monkeypatch.setattr(local_agent, "UserInterface", FakeUserInterface)
     return events
 
