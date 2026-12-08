@@ -206,3 +206,36 @@ def test_model_reviewer_requires_python_verification_report():
             Plan.model_validate_json(PLAN_JSON),
             ExecutionResult(success=True),
         )
+
+
+def test_model_reviewer_rejects_oversized_context_before_model_call():
+    client = FakeModelClient('{"approved":true,"feedback":"ok"}')
+    reviewer = ModelReviewer(
+        client,
+        ModelRouter({"planner": "model", "reviewer": "model"}),
+        ContextManager(),
+    )
+    result = make_execution_result().model_copy(
+        update={"output": "x" * MAX_AGENT_CONTEXT_CHARS}
+    )
+
+    with pytest.raises(ModelRequestError, match="context"):
+        reviewer.review(Plan.model_validate_json(PLAN_JSON), result)
+
+    assert client.calls == []
+
+
+def test_model_reviewer_rejects_oversized_response():
+    from local_agent.agents.model_reviewer import MAX_AGENT_RESPONSE_CHARS
+
+    reviewer = ModelReviewer(
+        FakeModelClient("x" * (MAX_AGENT_RESPONSE_CHARS + 1)),
+        ModelRouter({"planner": "model", "reviewer": "model"}),
+        ContextManager(),
+    )
+
+    with pytest.raises(ModelResponseError, match="character limit"):
+        reviewer.review(
+            Plan.model_validate_json(PLAN_JSON),
+            make_execution_result(),
+        )
