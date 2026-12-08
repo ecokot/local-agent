@@ -63,7 +63,7 @@ def test_composition_wires_model_roles_and_python_executor(monkeypatch, tmp_path
     model_router = object()
 
     result = local_agent._build_orchestrator(
-        project_root=tmp_path,
+        workspace_path=tmp_path,
         state_manager=state_manager,
         approval_manager=approval_manager,
         execution_recorder=execution_recorder,
