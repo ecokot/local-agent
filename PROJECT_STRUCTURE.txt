@@ -1,7 +1,7 @@
-ЭТАП: 11.A–11.B приняты и объединены в main; 11.C запланирован
-КОММИТ: 00b2bd9
+ЭТАП: 11.A–11.B объединены; 11.C.1 принят; 11.D запланирован
+БАЗА СНИМКА: main 3288faa9 + изменения PR #44 (ещё не объединён)
 ДАТА: 2026-12-08
-ИСТОЧНИК: GitHub tracked-file inventory after merge PR #42
+ИСТОЧНИК: GitHub tracked-file inventory ветки PR #44
 
 СТРУКТУРА ПРОЕКТА
 local-agent
@@ -22,10 +22,12 @@ local-agent
 |   +--- stage-11
 |   |   +--- report
 |   |   |   +--- LA-11A-01.md
-|   |   |   \\--- LA-11B-01.md
+|   |   |   +--- LA-11B-01.md
+|   |   |   \\--- LA-11C1-01.md
 |   |   \\--- task
 |   |       +--- LA-11A-01.md
-|   |       \\--- LA-11B-01.md
+|   |       +--- LA-11B-01.md
+|   |       \\--- LA-11C1-01.md
 |   +--- stage-10
 |   |   +--- report
 |   |   |   +--- LA-10A-01.md
@@ -51,6 +53,8 @@ local-agent
 +--- src
 |   +--- local_agent
 |   |   +--- agents
+|   |   |   +--- model_planner.py
+|   |   |   +--- model_reviewer.py
 |   |   |   +--- protocols.py
 |   |   |   +--- stubs.py
 |   |   |   \--- tool_executor_adapter.py
@@ -85,6 +89,7 @@ local-agent
 |   |   +--- approval_manager.py
 |   |   +--- context_manager.py
 |   |   +--- model_client.py
+|   |   +--- model_config.py
 |   |   +--- model_router.py
 |   |   +--- orchestrator.py
 |   |   +--- recovery_manager.py
@@ -110,7 +115,10 @@ local-agent
 |   +--- test_get_diff.py
 |   +--- test_git_tool.py
 |   +--- test_list_directory.py
+|   +--- test_model_agents.py
 |   +--- test_model_client.py
+|   +--- test_model_composition.py
+|   +--- test_model_config.py
 |   +--- test_model_router.py
 |   +--- test_orchestrator_verification.py
 |   +--- test_orchestrator.py
