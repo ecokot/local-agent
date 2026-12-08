@@ -23,11 +23,11 @@ local-agent
 |   |   +--- report
 |   |   |   +--- LA-11A-01.md
 |   |   |   +--- LA-11B-01.md
-|   |   |   \\--- LA-11C1-01.md
-|   |   \\--- task
+|   |   |   \--- LA-11C1-01.md
+|   |   \--- task
 |   |       +--- LA-11A-01.md
 |   |       +--- LA-11B-01.md
-|   |       \\--- LA-11C1-01.md
+|   |       \--- LA-11C1-01.md
 |   +--- stage-10
 |   |   +--- report
 |   |   |   +--- LA-10A-01.md
