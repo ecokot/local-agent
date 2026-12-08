@@ -1,7 +1,7 @@
-ЭТАП: 10 полностью завершён; 10.A, 10.B и 10.C приняты и объединены в main
-КОММИТ: 1d8e64e
-ДАТА: 2026-12-07
-ИСТОЧНИК: GitHub tracked-file inventory after merge PR #36
+ЭТАП: 11.A принят и объединён в main; 11.B не начат
+КОММИТ: cc2dcd2
+ДАТА: 2026-12-08
+ИСТОЧНИК: GitHub tracked-file inventory after merge PR #39
 
 СТРУКТУРА ПРОЕКТА
 local-agent
@@ -19,6 +19,11 @@ local-agent
 |   |       +--- LA-9B-02.md
 |   |       +--- LA-9D-01.md
 |   |       \--- LA-9G-01.md
+|   +--- stage-11
+|   |   +--- report
+|   |   |   \\--- LA-11A-01.md
+|   |   \\--- task
+|   |       \\--- LA-11A-01.md
 |   +--- stage-10
 |   |   +--- report
 |   |   |   +--- LA-10A-01.md
