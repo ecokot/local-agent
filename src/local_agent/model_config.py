@@ -4,6 +4,7 @@ import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 
 DEFAULT_BASE_URL = "http://localhost:1235/v1"
@@ -32,9 +33,18 @@ class ModelSettings:
         values = os.environ if environ is None else environ
 
         base_url = values.get("LOCAL_AGENT_MODEL_BASE_URL", DEFAULT_BASE_URL).strip()
-        if not base_url or not base_url.startswith(("http://", "https://")):
+        parsed_url = urlsplit(base_url)
+        if (
+            parsed_url.scheme not in {"http", "https"}
+            or not parsed_url.hostname
+            or parsed_url.username is not None
+            or parsed_url.password is not None
+            or parsed_url.query
+            or parsed_url.fragment
+        ):
             raise ModelConfigurationError(
-                "LOCAL_AGENT_MODEL_BASE_URL must be a non-empty HTTP(S) URL"
+                "LOCAL_AGENT_MODEL_BASE_URL must be a valid HTTP(S) URL "
+                "without embedded credentials, query, or fragment"
             )
 
         api_key = values.get("LOCAL_AGENT_MODEL_API_KEY", DEFAULT_API_KEY).strip()
