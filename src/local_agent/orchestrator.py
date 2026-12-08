@@ -222,6 +222,14 @@ class Orchestrator:
             )
 
     @staticmethod
+    def _revision_matches(value: object, expected: int) -> bool:
+        return (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and value == expected
+        )
+
+    @staticmethod
     def _approval_hash_matches(approval: Approval) -> bool:
         try:
             _, digest = ApprovalManager._serialize_parameters(approval.parameters)
@@ -256,7 +264,9 @@ class Orchestrator:
                 not isinstance(revision, int)
                 or isinstance(revision, bool)
                 or revision < 0
-                or approval.parameters.get("revision") != revision
+                or not self._revision_matches(
+                    approval.parameters.get("revision"), revision
+                )
             ):
                 raise ValueError(
                     "Source plan approval revision does not match progress"
@@ -295,7 +305,9 @@ class Orchestrator:
                     len(pending) != 1
                     or pending[0].task_id != task_id
                     or pending[0].action_type != "PLAN_APPROVAL"
-                    or pending[0].parameters.get("revision") != 0
+                    or not self._revision_matches(
+                        pending[0].parameters.get("revision"), 0
+                    )
                 ):
                     return blocked("There is no valid initial pending plan approval.")
                 try:
@@ -324,7 +336,9 @@ class Orchestrator:
                     len(pending) != 1
                     or pending[0].task_id != task_id
                     or pending[0].action_type != "PLAN_APPROVAL"
-                    or pending[0].parameters.get("revision") != revision
+                    or not self._revision_matches(
+                        pending[0].parameters.get("revision"), revision
+                    )
                 ):
                     return blocked(
                         "The next pending plan revision does not match "
