@@ -2,11 +2,11 @@ import json
 
 import pytest
 
-from local_agent.agents.stubs import StubPlanner
 from local_agent.agents.model_planner import ModelPlanner
 from local_agent.agents.model_reviewer import ModelReviewer
-from local_agent.context_manager import ContextManager
+from local_agent.agents.stubs import StubPlanner
 from local_agent.agents.tool_executor_adapter import ToolExecutorAdapter
+from local_agent.context_manager import ContextManager
 from local_agent.approval_manager import ApprovalManager
 from local_agent.execution.models import ToolExecutionResult, ToolExecutionStatus
 from local_agent.execution.recorder import ExecutionRecorder
