@@ -297,6 +297,17 @@ class Orchestrator:
             ToolExecutorAdapter._validate_persisted_state(
                 saved_progress, stored_plan, states
             )
+            if saved_progress["status"] == "WAITING_FOR_APPROVAL":
+                validate_pending = getattr(
+                    self.executor, "validate_pending_invocation", None
+                )
+                if (
+                    not callable(validate_pending)
+                    or not validate_pending(task_id, saved_progress, stored_plan)
+                ):
+                    raise ValueError(
+                        "The pending action has no matching prepared invocation"
+                    )
             return approval
 
         if task.status == TaskStatus.WAITING_FOR_APPROVAL:
