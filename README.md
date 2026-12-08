@@ -121,7 +121,7 @@ uv run local-agent
 TOML-файл через `--config`:
 
 ```powershell
-uv run local-agent --config .\\local-agent.toml
+uv run local-agent --config .\local-agent.toml
 ```
 
 Минимальная структура TOML приведена в [config.example.toml](config.example.toml).
