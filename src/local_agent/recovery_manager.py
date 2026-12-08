@@ -229,7 +229,8 @@ class RecoveryManager:
                         len(pending_approvals) == 1
                         and pending_approvals[0].task_id == task_id
                         and pending_approvals[0].action_type == "PLAN_APPROVAL"
-                        and pending_approvals[0].parameters.get("revision") == next_revision
+                        and pending_approvals[0].parameters.get("revision")
+                        == next_revision
                     )
                     if valid_revision:
                         try:
@@ -241,7 +242,10 @@ class RecoveryManager:
                     else:
                         unresolved_tasks.append(UnresolvedTask(
                             task_id, task.status,
-                            "Completed progress is not followed by the matching next plan revision.",
+                            (
+                                "Completed progress is not followed by the matching "
+                                "next plan revision."
+                            ),
                         ))
                     continue
 
@@ -259,21 +263,31 @@ class RecoveryManager:
                         except (RecoveryError, KeyError, TypeError):
                             unresolved_tasks.append(UnresolvedTask(
                                 task_id, task.status,
-                                "Waiting action approval has invalid source plan provenance.",
+                                (
+                                    "Waiting action approval has invalid source "
+                                    "plan provenance."
+                                ),
                             ))
                         else:
                             waiting_for_approval_task_ids.append(task_id)
                     else:
                         unresolved_tasks.append(UnresolvedTask(
                             task_id, task.status,
-                            "Waiting progress does not match one pending action approval.",
+                            (
+                                "Waiting progress does not match one pending "
+                                "action approval."
+                            ),
                         ))
                     continue
 
                 if status == "IN_PROGRESS":
                     unresolved_tasks.append(UnresolvedTask(
                         task_id, task.status,
-                        "A crash occurred while an action was being dispatched; its outcome is uncertain and it must not be retried automatically.",
+                        (
+                            "A crash occurred while an action was being dispatched; "
+                            "its outcome is uncertain and it must not be retried "
+                            "automatically."
+                        ),
                     ))
                     continue
 
@@ -302,7 +316,9 @@ class RecoveryManager:
 
             if progress is None:
                 try:
-                    executions = self.execution_recorder.get_executions_for_task(task_id)
+                    executions = (
+                        self.execution_recorder.get_executions_for_task(task_id)
+                    )
                 except (ValueError, KeyError, TypeError) as exc:
                     raise RecoveryError(
                         f"Task {task_id} has invalid execution records: {exc}"
@@ -310,7 +326,10 @@ class RecoveryManager:
                 if not executions:
                     unresolved_tasks.append(UnresolvedTask(
                         task_id, task.status,
-                        "Task is RUNNING but has no recorded executions; its outcome cannot be inferred.",
+                        (
+                            "Task is RUNNING but has no recorded executions; "
+                            "its outcome cannot be inferred."
+                        ),
                     ))
                     continue
                 for index, execution in enumerate(executions):
@@ -323,7 +342,10 @@ class RecoveryManager:
                         raise RecoveryError(f"Task {task_id}: {exc}") from exc
                     except (ValueError, KeyError, TypeError) as exc:
                         raise RecoveryError(
-                            f"Task {task_id} has invalid execution {execution.execution_id}: {exc}"
+                            (
+                                f"Task {task_id} has invalid execution "
+                                f"{execution.execution_id}: {exc}"
+                            )
                         ) from exc
                 latest_execution = executions[-1]
                 if latest_execution.status == ExecutionStatus.SUCCEEDED:
@@ -336,9 +358,15 @@ class RecoveryManager:
                     recovered_task_ids.append(task_id)
                     continue
                 reason = (
-                    "The latest execution is FAILED; a failed attempt does not prove that the task itself is terminal."
+                    (
+                        "The latest execution is FAILED; a failed attempt does "
+                        "not prove that the task itself is terminal."
+                    )
                     if latest_execution.status == ExecutionStatus.FAILED
-                    else "The latest execution is still RUNNING; its external effect may be incomplete or uncertain."
+                    else (
+                        "The latest execution is still RUNNING; its external "
+                        "effect may be incomplete or uncertain."
+                    )
                 )
                 unresolved_tasks.append(UnresolvedTask(task_id, task.status, reason))
                 continue
@@ -367,7 +395,10 @@ class RecoveryManager:
                 ):
                     unresolved_tasks.append(UnresolvedTask(
                         task_id, task.status,
-                        "The waiting action approval is missing or its approved provenance does not match.",
+                        (
+                            "The waiting action approval is missing or its "
+                            "approved provenance does not match."
+                        ),
                     ))
                     continue
             elif status not in {"RUNNING", "IN_PROGRESS", "COMPLETED"}:
@@ -379,7 +410,10 @@ class RecoveryManager:
 
             unresolved_tasks.append(UnresolvedTask(
                 task_id, task.status,
-                f"Durable plan progress is {status}; continuation requires an explicit user action.",
+                (
+                    f"Durable plan progress is {status}; continuation requires "
+                    "an explicit user action."
+                ),
             ))
 
         return RecoveryResult(
