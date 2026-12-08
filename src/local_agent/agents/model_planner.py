@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import json
 
-from pydantic import ValidationError
-
 from local_agent.agents.protocols import Planner
 from local_agent.context_manager import ContextManager
 from local_agent.model_client import (
@@ -14,6 +12,8 @@ from local_agent.model_client import (
 from local_agent.model_router import ModelRouter
 from local_agent.models.plan import Plan
 from local_agent.models.task import Task
+
+from pydantic import ValidationError
 
 
 MAX_AGENT_CONTEXT_CHARS = 48_000
