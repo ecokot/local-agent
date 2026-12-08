@@ -1486,3 +1486,48 @@ def test_legacy_completed_progress_without_invocation_identity_is_blocked(
         assert len(tools["list_directory"].calls) == 1
     finally:
         close_environment(environment)
+
+
+def test_resume_pending_action_blocks_when_prepared_invocation_is_missing(
+    tmp_path,
+):
+    environment = build_environment(tmp_path)
+    state, approvals, recorder, tools, adapter, task_id = environment
+
+    try:
+        plan = Plan(
+            summary="Create file after approval",
+            verification_criteria=[{
+                "id": "exists",
+                "type": "file_exists",
+                "description": "Output exists",
+                "parameters": {"path": "result.txt"},
+            }],
+            steps=[{
+                "description": "Create file",
+                "action": "create_file",
+                "parameters": {"path": "result.txt", "content": "hello"},
+            }],
+        )
+
+        waiting = adapter.execute(task_id, plan)
+        assert waiting.waiting_for_approval is True
+        progress = state.get_execution_progress(task_id)
+        step_state = json.loads(progress["steps_json"])[0]
+        invocation_id = step_state["invocation_id"]
+
+        recorder._connection.execute(
+            "DELETE FROM tool_invocations WHERE invocation_id = ?",
+            (invocation_id,),
+        )
+        recorder._connection.commit()
+        approvals.approve(waiting.pending_approval_id)
+
+        adapter.clear_progress(task_id)
+        resumed = adapter.execute(task_id, plan)
+
+        assert resumed.success is False
+        assert "prepared invocation" in resumed.errors[0].lower()
+        assert tools["create_file"].calls == []
+    finally:
+        close_environment(environment)
