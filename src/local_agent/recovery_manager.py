@@ -256,9 +256,7 @@ class RecoveryManager:
                             pending_approvals[0].parameters.get("revision"),
                             next_revision,
                         )
-                        and ApprovalManager._serialize_parameters(
-                            pending_approvals[0].parameters
-                        )[1] == pending_approvals[0].parameters_hash
+                        and self._approval_hash_matches(pending_approvals[0])
                     )
                     if valid_revision:
                         try:
