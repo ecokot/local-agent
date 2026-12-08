@@ -1,8 +1,6 @@
 import json
 
 import pytest
-from pydantic import ValidationError
-
 from local_agent.agents.model_planner import (
     MAX_AGENT_CONTEXT_CHARS,
     MAX_AGENT_RESPONSE_CHARS,
@@ -19,6 +17,7 @@ from local_agent.execution.verification import (
 from local_agent.model_client import ModelRequestError, ModelResponseError
 from local_agent.model_router import ModelRouter
 from local_agent.models.agent import ExecutionResult, ReviewResult
+from local_agent.models.plan import Plan
 from local_agent.models.task import Task
 from local_agent.state_manager import TaskStatus
 
@@ -100,7 +99,8 @@ def test_model_planner_creates_strict_plan_and_routes_planner_role():
     assert plan.summary == "Create a file"
     assert client.calls[0]["model"] == "shared-model"
     assert client.calls[0]["messages"][0]["role"] == "system"
-    assert json.loads(client.calls[0]["messages"][1]["content"])["task"]["task_id"] == "task-123"
+    payload = json.loads(client.calls[0]["messages"][1]["content"])
+    assert payload["task"]["task_id"] == "task-123"
 
 
 def test_model_planner_revision_includes_previous_plan_and_feedback():
@@ -110,8 +110,6 @@ def test_model_planner_revision_includes_previous_plan_and_feedback():
         ModelRouter({"planner": "planner-model", "reviewer": "reviewer-model"}),
         ContextManager(),
     )
-    from local_agent.models.plan import Plan
-
     previous = Plan.model_validate_json(PLAN_JSON)
     planner.revise_plan(make_task(), previous, "Add a required file check")
 
@@ -167,10 +165,7 @@ def test_model_reviewer_returns_review_result_and_preserves_python_report():
     )
     result = make_execution_result()
 
-    review = reviewer.review(
-        __import__("local_agent.models.plan", fromlist=["Plan"]).Plan.model_validate_json(PLAN_JSON),
-        result,
-    )
+    review = reviewer.review(Plan.model_validate_json(PLAN_JSON), result)
 
     assert isinstance(review, ReviewResult)
     assert review.approved is True
@@ -196,9 +191,7 @@ def test_model_reviewer_fails_closed_for_invalid_response(response):
         ModelRouter({"planner": "model", "reviewer": "model"}),
         ContextManager(),
     )
-    from local_agent.models.plan import Plan
-
-    with pytest.raises((ModelResponseError, ValidationError, ValueError)):
+    with pytest.raises((ModelResponseError, ValueError)):
         reviewer.review(Plan.model_validate_json(PLAN_JSON), make_execution_result())
 
 
