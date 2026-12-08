@@ -99,6 +99,11 @@ class FakeOrchestrator:
         self.rejected_plans = []
         self.cleared = []
 
+    def get_continuation_context(self, task_id):
+        return getattr(self, "continuation_context", {
+            "available": False, "reason": "Continuation is not configured."
+        })
+
     def prepare_task(self, description):
         self.prepared.append(description)
         return make_plan_approval()
@@ -130,7 +135,7 @@ def test_show_plan_displays_verification_criteria(capsys) -> None:
 
 
 def test_main_menu_lists_empty_tasks_and_exits(monkeypatch, capsys) -> None:
-    answers = iter(["2", "4"])
+    answers = iter(["2", "5"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     ui = UserInterface(
         FakeOrchestrator(),
@@ -152,7 +157,7 @@ def test_task_list_displays_id_description_and_status(monkeypatch, capsys) -> No
         description="A saved task",
         status=TaskStatus.SUCCEEDED,
     )
-    answers = iter(["2", "4"])
+    answers = iter(["2", "5"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     ui = UserInterface(
         FakeOrchestrator(tasks=[task]),
@@ -168,7 +173,7 @@ def test_task_list_displays_id_description_and_status(monkeypatch, capsys) -> No
 
 
 def test_invalid_menu_input_is_reprompted(monkeypatch, capsys) -> None:
-    answers = iter(["", "unknown", "4"])
+    answers = iter(["", "unknown", "5"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     ui = UserInterface(FakeOrchestrator(), FakeApprovalManager())
 
@@ -178,7 +183,7 @@ def test_invalid_menu_input_is_reprompted(monkeypatch, capsys) -> None:
 
 
 def test_create_task_uses_existing_plan_approval_flow(monkeypatch) -> None:
-    answers = iter(["1", "do something", "y", "4"])
+    answers = iter(["1", "do something", "y", "5"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     orchestrator = FakeOrchestrator()
     approvals = FakeApprovalManager()
@@ -193,7 +198,7 @@ def test_create_task_uses_existing_plan_approval_flow(monkeypatch) -> None:
 
 
 def test_invalid_plan_answer_does_not_reject_or_approve(monkeypatch) -> None:
-    answers = iter(["1", "do something", "maybe", "y", "4"])
+    answers = iter(["1", "do something", "maybe", "y", "5"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     orchestrator = FakeOrchestrator()
     approvals = FakeApprovalManager()
@@ -217,7 +222,7 @@ def test_action_approval_reprompts_and_requires_explicit_cancel(
         parameters={"path": "output.txt"},
         created_at=datetime.now(UTC),
     )
-    answers = iter(["1", "do something", "y", "?", "c", "4"])
+    answers = iter(["1", "do something", "y", "?", "c", "5"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     orchestrator = FakeOrchestrator(
         ExecutionResult(
@@ -302,7 +307,7 @@ def test_task_details_are_read_only_and_handle_missing_history(
     recorder = SimpleNamespace(
         get_executions_for_task=lambda _task_id: [],
     )
-    answers = iter(["3", TASK_ID, "4"])
+    answers = iter(["3", TASK_ID, "5"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     ui = UserInterface(orchestrator, approvals, recorder)
 
@@ -336,7 +341,7 @@ def test_task_details_show_pending_approval_without_deciding_it(
     approvals.get_pending_approvals = lambda _task_id: [pending]
     orchestrator = FakeOrchestrator()
     recorder = SimpleNamespace(get_executions_for_task=lambda _task_id: [])
-    answers = iter(["3", TASK_ID, "4"])
+    answers = iter(["3", TASK_ID, "5"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     ui = UserInterface(orchestrator, approvals, recorder)
 
@@ -354,7 +359,7 @@ def test_task_details_show_pending_approval_without_deciding_it(
 
 
 def test_empty_task_description_does_not_create_task(monkeypatch) -> None:
-    answers = iter(["1", "   ", "4"])
+    answers = iter(["1", "   ", "5"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     orchestrator = FakeOrchestrator()
 
@@ -428,7 +433,7 @@ def test_task_details_show_review_progress_and_safe_execution_errors(
             )
         ],
     )
-    answers = iter(["3", task_id, "4"])
+    answers = iter(["3", task_id, "5"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
 
     UserInterface(
@@ -552,7 +557,7 @@ def test_startup_recovery_precedes_ui_and_blocks_ui_on_error(
 
 
 def test_invalid_and_unknown_task_ids_are_handled(monkeypatch, capsys) -> None:
-    answers = iter(["3", "not-a-uuid", "3", "00000000-0000-0000-0000-000000000000", "4"])
+    answers = iter(["3", "not-a-uuid", "3", "00000000-0000-0000-0000-000000000000", "5"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     ui = UserInterface(FakeOrchestrator(), FakeApprovalManager())
 
@@ -561,3 +566,84 @@ def test_invalid_and_unknown_task_ids_are_handled(monkeypatch, capsys) -> None:
     output = capsys.readouterr().out
     assert "Некорректный ID задачи" in output
     assert "не найдена" in output
+
+
+def test_explicit_continuation_approves_pending_plan_and_uses_saved_id(
+    monkeypatch,
+):
+    approval = make_plan_approval(TASK_ID)
+    answers = iter(["4", TASK_ID, "y", "5"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    orchestrator = FakeOrchestrator()
+    orchestrator.continuation_context = {
+        "available": True, "kind": "plan",
+        "plan_approval": approval, "task": orchestrator.state_manager.get_task(TASK_ID),
+    }
+    approvals = FakeApprovalManager(approval)
+    ui = UserInterface(orchestrator, approvals)
+
+    ui.run()
+
+    assert approvals.approved == [approval.approval_id]
+    assert orchestrator.executions == [approval.approval_id]
+
+
+def test_continuation_does_not_execute_when_user_declines(monkeypatch):
+    approval = make_plan_approval(TASK_ID)
+    answers = iter(["4", TASK_ID, "n", "5"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    orchestrator = FakeOrchestrator()
+    orchestrator.continuation_context = {
+        "available": True, "kind": "plan", "plan_approval": approval,
+        "task": orchestrator.state_manager.get_task(TASK_ID),
+    }
+    approvals = FakeApprovalManager(approval)
+    ui = UserInterface(orchestrator, approvals)
+
+    ui.run()
+
+    assert approvals.approved == []
+    assert orchestrator.executions == []
+    assert orchestrator.rejected_plans == [approval.approval_id]
+
+
+def test_continuation_of_action_approval_masks_parameters(monkeypatch, capsys):
+    plan_approval = make_plan_approval(TASK_ID)
+    action = SimpleNamespace(
+        approval_id="action-approval", task_id=TASK_ID,
+        action_type="write_file",
+        parameters={"path": "out.txt", "api_token": "must-not-appear"},
+    )
+    answers = iter(["4", TASK_ID, "y", "5"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    orchestrator = FakeOrchestrator()
+    orchestrator.continuation_context = {
+        "available": True, "kind": "action",
+        "plan_approval": plan_approval, "action_approval": action,
+        "task": orchestrator.state_manager.get_task(TASK_ID),
+    }
+    approvals = FakeApprovalManager(action)
+    ui = UserInterface(orchestrator, approvals)
+
+    ui.run()
+
+    output = capsys.readouterr().out
+    assert "must-not-appear" not in output
+    assert "***REDACTED***" in output
+    assert approvals.approved == ["action-approval"]
+    assert orchestrator.executions == [plan_approval.approval_id]
+
+
+def test_unavailable_continuation_does_not_execute(monkeypatch, capsys):
+    answers = iter(["4", TASK_ID, "5"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    orchestrator = FakeOrchestrator()
+    orchestrator.continuation_context = {
+        "available": False, "reason": "uncertain invocation"
+    }
+    ui = UserInterface(orchestrator, FakeApprovalManager())
+
+    ui.run()
+
+    assert "uncertain invocation" in capsys.readouterr().out
+    assert orchestrator.executions == []
