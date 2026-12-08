@@ -567,10 +567,10 @@ def test_startup_recovery_precedes_ui_and_blocks_ui_on_error(
 
     if recovery_fails:
         with pytest.raises(RuntimeError, match="recovery failed"):
-            local_agent.main()
+            local_agent.main([])
         assert events == ["recovery"]
     else:
-        local_agent.main()
+        local_agent.main([])
         assert events == ["recovery", "ui-created", "ui-run"]
 
 
