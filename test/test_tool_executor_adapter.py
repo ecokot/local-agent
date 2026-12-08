@@ -25,6 +25,7 @@ from local_agent.orchestrator import Orchestrator
 from local_agent.state_manager import StateManager, TaskStatus
 from local_agent.user_interface import UserInterface
 
+
 class PassingVerificationExecutor:
     def execute(self, plan):
         results = tuple(
@@ -1600,7 +1601,7 @@ def _execute_approved_plan_until_model_failure(
 
 def test_reviewer_failure_preserves_completed_execution_evidence(tmp_path):
     environment = build_environment(tmp_path)
-    state, approvals, recorder, tools, adapter, _ = environment
+    state, approvals, recorder, tools, _adapter, _ = environment
 
     try:
         task_id = _execute_approved_plan_until_model_failure(
