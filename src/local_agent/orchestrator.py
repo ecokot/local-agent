@@ -221,6 +221,14 @@ class Orchestrator:
                 "Verification report summary conflicts with criterion results"
             )
 
+    @staticmethod
+    def _approval_hash_matches(approval: Approval) -> bool:
+        try:
+            _, digest = ApprovalManager._serialize_parameters(approval.parameters)
+        except (TypeError, ValueError):
+            return False
+        return digest == approval.parameters_hash
+
     def get_continuation_context(self, task_id: str) -> dict:
         """Return validated, read-only continuation data for an explicit CLI choice."""
         task = self.state_manager.get_task(task_id)
@@ -235,14 +243,12 @@ class Orchestrator:
             if not isinstance(approval_id, str) or not approval_id:
                 raise ValueError("Durable progress has no source plan approval ID")
             approval = self.approval_manager.get_approval(approval_id)
-            _, approval_hash = ApprovalManager._serialize_parameters(
-                approval.parameters
-            )
+            approval_hash_matches = self._approval_hash_matches(approval)
             if (
                 approval.task_id != task_id
                 or approval.action_type != "PLAN_APPROVAL"
                 or approval.status != ApprovalStatus.APPROVED
-                or approval_hash != approval.parameters_hash
+                or not approval_hash_matches
             ):
                 raise ValueError("Source plan approval provenance is invalid")
             revision = saved_progress.get("revision")
@@ -293,10 +299,7 @@ class Orchestrator:
                 ):
                     return blocked("There is no valid initial pending plan approval.")
                 try:
-                    _, pending_hash = ApprovalManager._serialize_parameters(
-                        pending[0].parameters
-                    )
-                    if pending_hash != pending[0].parameters_hash:
+                    if not self._approval_hash_matches(pending[0]):
                         raise ValueError("Pending plan approval hash mismatch")
                     Plan.model_validate(pending[0].parameters["plan"])
                 except (KeyError, TypeError, ValueError):
@@ -355,9 +358,7 @@ class Orchestrator:
                     len(pending) != 1 or len(actions) != 1
                     or actions[0].task_id != task_id
                     or actions[0].action_type == "PLAN_APPROVAL"
-                    or ApprovalManager._serialize_parameters(
-                        actions[0].parameters
-                    )[1] != actions[0].parameters_hash
+                    or not self._approval_hash_matches(actions[0])
                 ):
                     return blocked(
                         "The saved waiting step does not match one pending "
