@@ -235,10 +235,14 @@ class Orchestrator:
             if not isinstance(approval_id, str) or not approval_id:
                 raise ValueError("Durable progress has no source plan approval ID")
             approval = self.approval_manager.get_approval(approval_id)
+            _, approval_hash = ApprovalManager._serialize_parameters(
+                approval.parameters
+            )
             if (
                 approval.task_id != task_id
                 or approval.action_type != "PLAN_APPROVAL"
                 or approval.status != ApprovalStatus.APPROVED
+                or approval_hash != approval.parameters_hash
             ):
                 raise ValueError("Source plan approval provenance is invalid")
             revision = saved_progress.get("revision")
@@ -289,6 +293,11 @@ class Orchestrator:
                 ):
                     return blocked("There is no valid initial pending plan approval.")
                 try:
+                    _, pending_hash = ApprovalManager._serialize_parameters(
+                        pending[0].parameters
+                    )
+                    if pending_hash != pending[0].parameters_hash:
+                        raise ValueError("Pending plan approval hash mismatch")
                     Plan.model_validate(pending[0].parameters["plan"])
                 except (KeyError, TypeError, ValueError):
                     return blocked(
@@ -303,7 +312,7 @@ class Orchestrator:
             if status == "COMPLETED":
                 try:
                     source = validate_source_plan(progress)
-                except (ValueError, KeyError):
+                except (ValueError, KeyError, TypeError):
                     return blocked(
                         "The completed plan has invalid approval provenance."
                     )
@@ -319,6 +328,11 @@ class Orchestrator:
                         "completed progress."
                     )
                 try:
+                    _, pending_hash = ApprovalManager._serialize_parameters(
+                        pending[0].parameters
+                    )
+                    if pending_hash != pending[0].parameters_hash:
+                        raise ValueError("Pending plan approval hash mismatch")
                     Plan.model_validate(pending[0].parameters["plan"])
                 except (KeyError, TypeError, ValueError):
                     return blocked("The pending revised plan is invalid.")
@@ -331,7 +345,7 @@ class Orchestrator:
             if status == "WAITING_FOR_APPROVAL":
                 try:
                     source = validate_source_plan(progress)
-                except (ValueError, KeyError):
+                except (ValueError, KeyError, TypeError):
                     return blocked(
                         "The waiting action has invalid source plan provenance."
                     )
@@ -341,6 +355,9 @@ class Orchestrator:
                     len(pending) != 1 or len(actions) != 1
                     or actions[0].task_id != task_id
                     or actions[0].action_type == "PLAN_APPROVAL"
+                    or ApprovalManager._serialize_parameters(
+                        actions[0].parameters
+                    )[1] != actions[0].parameters_hash
                 ):
                     return blocked(
                         "The saved waiting step does not match one pending "
@@ -370,7 +387,7 @@ class Orchestrator:
                 return blocked("The task has no durable plan progress.")
             try:
                 source = validate_source_plan(progress)
-            except (ValueError, KeyError):
+            except (ValueError, KeyError, TypeError):
                 return blocked(
                     "Durable progress has no valid approved-plan provenance."
                 )
