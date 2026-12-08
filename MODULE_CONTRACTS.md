@@ -272,7 +272,7 @@
 - Если после перезапуска у invocation_id есть durable результат со статусом SUCCEEDED, Adapter восстанавливает шаг из исходного результата и execution_id без повторного вызова инструмента. Если запись отсутствует, находится в DISPATCHING/UNCERTAIN или результат повреждён, автоматический повтор блокируется.
 - Идентичность завершённого шага сохраняется при переиспользовании совпадающего префикса новой revision; изменённые шаги получают отдельные invocation_id.
 - Результат и COMPLETED записываются до запуска следующего шага; вложенный результат инструмента сохраняется через typed-json-v1 codec, чтобы после перезапуска восстанавливались dataclass, tuple, Path и optional значения. JSON-native значения из snapshots этапа 10.B декодируются; однако старые COMPLETED steps без invocation_id диагностируются и не переиспользуются автоматически — синтетическая identity не создаётся.
-- WAITING_FOR_APPROVAL сохраняет pending approval ID; решение по действию остаётся в ApprovalManager.
+- WAITING_FOR_APPROVAL сохраняет pending approval ID; решение по действию остаётся в ApprovalManager. Перед возобновлением после одобрения Adapter проверяет, что для того же task/action/parameters существует исходная запись invocation в состоянии PREPARED; отсутствие или несовпадение записи блокирует dispatch.
 - Для новой revision повторно используются только совпадающие подряд завершённые шаги по action и parameters. При изменении любого шага последующие зависимые результаты не переиспользуются; invocation_id переиспользованного префикса остаются прежними.
 - Изменение snapshot в пределах того же approval ID/revision запрещено; suspended или indeterminate выполнение нельзя заменить новой ревизией.
 - Adapter не принимает решений Reviewer/Verification и не запускает инструменты при startup recovery.
@@ -399,6 +399,7 @@ ToolExecutor не создаёт GitTool самостоятельно. Созд�
 Публичный метод:
 
 - execute(task_id: str, tool_name: str, parameters: dict[str, Any], *, invocation_id: str | None = None, replay_only: bool = False) -> ToolExecutionResult
+- get_invocation(task_id: str, invocation_id: str, tool_name: str, parameters: dict[str, Any]) -> dict[str, Any] | None — read-only lookup исходной invocation identity без изменения состояния и без dispatch; используется Adapter для проверки PREPARED invocation перед продолжением ожидающего action approval.
 
 Поддерживаемые имена инструментов:
 
