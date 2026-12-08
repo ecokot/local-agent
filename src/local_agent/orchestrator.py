@@ -390,11 +390,17 @@ class Orchestrator:
                     or action.action_type == "PLAN_APPROVAL"
                 ):
                     return blocked(
-                        "The previously pending action approval is not validly approved."
+                        (
+                            "The previously pending action approval is not "
+                            "validly approved."
+                        )
                     )
             elif status not in {"RUNNING", "IN_PROGRESS", "COMPLETED"}:
                 return blocked(
-                    f"Durable progress state {status!r} is not supported for continuation."
+                    (
+                        f"Durable progress state {status!r} is not supported "
+                        "for continuation."
+                    )
                 )
             return {
                 "available": True, "kind": "running",
