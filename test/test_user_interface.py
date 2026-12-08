@@ -557,7 +557,10 @@ def test_startup_recovery_precedes_ui_and_blocks_ui_on_error(
 
 
 def test_invalid_and_unknown_task_ids_are_handled(monkeypatch, capsys) -> None:
-    answers = iter(["3", "not-a-uuid", "3", "00000000-0000-0000-0000-000000000000", "5"])
+    answers = iter([
+        "3", "not-a-uuid", "3",
+        "00000000-0000-0000-0000-000000000000", "5",
+    ])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     ui = UserInterface(FakeOrchestrator(), FakeApprovalManager())
 
