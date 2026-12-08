@@ -758,7 +758,10 @@ def test_continuation_context_blocks_uncertain_dispatch_crash_window(
 
         assert context["available"] is False
         assert "uncertain" in context["reason"].lower()
-        assert approvals.get_approval(action.approval_id).status == ApprovalStatus.PENDING
+        assert (
+            approvals.get_approval(action.approval_id).status
+            == ApprovalStatus.PENDING
+        )
 
 
 def test_continuation_context_blocks_substituted_plan_approval(tmp_path):
