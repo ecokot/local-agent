@@ -22,7 +22,6 @@ from local_agent.models.plan import Plan
 from local_agent.models.task import Task
 from local_agent.state_manager import TaskStatus
 
-
 PLAN_JSON = json.dumps({
     "summary": "Create a file",
     "steps": [{
