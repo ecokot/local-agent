@@ -789,3 +789,30 @@ def test_continuation_context_blocks_substituted_plan_approval(tmp_path):
 
         assert context["available"] is False
         assert "provenance" in context["reason"].lower()
+
+
+def test_continuation_context_exposes_running_task_after_action_approval(
+    tmp_path,
+):
+    with StateManager(tmp_path / "agent.db") as state, ApprovalManager(
+        connection=state.connection, state_manager=state,
+    ) as approvals:
+        orchestrator = _continuation_orchestrator(state, approvals)
+        plan_approval = orchestrator.prepare_task("Continue approved action")
+        approvals.approve(plan_approval.approval_id)
+        action = approvals.request_approval(
+            plan_approval.task_id, "WRITE_FILE", {"path": "out.txt"},
+        )
+        _persist_progress_for_continuation(
+            state, plan_approval.task_id, plan_approval,
+            status="WAITING_FOR_APPROVAL",
+            pending_approval_id=action.approval_id,
+        )
+        approvals.approve(action.approval_id)
+
+        context = orchestrator.get_continuation_context(plan_approval.task_id)
+
+        assert state.get_state(plan_approval.task_id) == TaskStatus.RUNNING
+        assert context["available"] is True
+        assert context["kind"] == "running"
+        assert context["plan_approval"].approval_id == plan_approval.approval_id
