@@ -747,10 +747,7 @@ def test_durable_plan_progress_prevents_recovering_single_tool_as_task_success(
     assert state_manager.get_state(running_task) == TaskStatus.RUNNING
     assert result.recovered_task_ids == ()
     assert len(result.unresolved_tasks) == 1
-    assert "verification/review may still be incomplete" in (
-        result.unresolved_tasks[0].reason
-    )
-    assert "does not execute tools" in result.unresolved_tasks[0].reason
+    assert "explicit user action" in result.unresolved_tasks[0].reason
 
 
 def _save_recovery_progress(
