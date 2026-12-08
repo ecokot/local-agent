@@ -61,6 +61,30 @@ class ToolExecutorAdapter:
             raise ValueError("Plan revision must be a non-negative integer")
         self._approval_context[task_id] = (approval_id, revision)
 
+    def validate_pending_invocation(
+            self,
+            task_id: str,
+            progress: dict[str, Any],
+            plan: Plan,
+    ) -> bool:
+        """Check that a waiting step still has its original prepared invocation."""
+        try:
+            step_index = progress["next_step"]
+            states = json.loads(progress["steps_json"])
+            step = plan.steps[step_index]
+            invocation_id = states[step_index].get("invocation_id")
+            if not isinstance(invocation_id, str) or not invocation_id:
+                return False
+            invocation = self._tool_executor.get_invocation(
+                task_id, invocation_id, step.action, step.parameters
+            )
+        except (
+            ExecutionRecorderError, IndexError, KeyError, TypeError, ValueError,
+            json.JSONDecodeError,
+        ):
+            return False
+        return invocation is not None and invocation["status"] == "PREPARED"
+
     def execute(self, task_id: str, plan: Plan) -> ExecutionResult:
         if not isinstance(task_id, str) or not task_id.strip():
             return ExecutionResult(
