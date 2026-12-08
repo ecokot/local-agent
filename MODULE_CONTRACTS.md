@@ -262,6 +262,7 @@
 - __init__(tool_executor, state_manager: StateManager | None = None) — StateManager включает durable persistence; без него сохраняется legacy in-memory режим.
 - set_plan_approval_context(task_id, approval_id, revision) — получает идентичность фактически одобренного snapshot от Orchestrator.
 - execute(task_id, plan) -> ExecutionResult — исполняет с первого незавершённого шага или восстанавливает сохранённый прогресс.
+- validate_pending_invocation(task_id, progress, plan) -> bool — read-only проверяет, что ожидающий шаг имеет исходную PREPARED invocation с совпадающими task/action/parameters.
 - clear_progress(task_id) — удаляет runtime-кэш, не удаляя SQLite snapshot.
 
 Инварианты восстановления:
