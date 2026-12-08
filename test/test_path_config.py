@@ -96,7 +96,7 @@ def test_missing_config_file_is_rejected(tmp_path):
         (
             '[paths]\ndatabase_path = "db"\ntrace_directory = "traces"\n'
             'workspace_path = "workspace"\nextra = "value"',
-            "Unknown [paths] field",
+            r"Unknown \\[paths\\] field",
         ),
         (
             '[paths]\ndatabase_path = "db"\ntrace_directory = 12\n'
@@ -116,7 +116,7 @@ def test_missing_config_file_is_rejected(tmp_path):
         (
             '[paths]\ndatabase_path = "db"\ntrace_directory = "traces"\n'
             'workspace_path = "workspace"\n\n[other]\nvalue = true',
-            "only the [paths] section",
+            r"only the \\[paths\\] section",
         ),
     ],
 )
