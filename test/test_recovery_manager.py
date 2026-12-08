@@ -189,17 +189,20 @@ def test_waiting_task_with_pending_approval_remains_waiting(components):
 
     assert state_manager.get_state(task_id) == TaskStatus.WAITING_FOR_APPROVAL
 
-def test_waiting_task_without_pending_approval_raises_error(components):
+def test_waiting_task_without_pending_approval_is_unresolved(components):
     state_manager, _, recovery_manager = components
 
     task_id = state_manager.create_task("Task without approval")
     state_manager.transition(task_id, TaskStatus.RUNNING)
     state_manager.transition(task_id, TaskStatus.WAITING_FOR_APPROVAL)
 
-    with pytest.raises(RecoveryError, match="has no pending approvals"):
-        recovery_manager.recover()
+    result = recovery_manager.recover()
 
-def test_running_task_with_pending_approval_raises_error(components):
+    assert state_manager.get_state(task_id) == TaskStatus.WAITING_FOR_APPROVAL
+    assert [item.task_id for item in result.unresolved_tasks] == [task_id]
+    assert not result.waiting_for_approval_task_ids
+
+def test_running_task_with_pending_approval_is_unresolved(components):
     state_manager, _, recovery_manager = components
 
     task_id = state_manager.create_task("Inconsistent task")
@@ -422,15 +425,18 @@ def test_recover_returns_classification_for_multiple_tasks(components):
     result = recovery.recover()
 
     assert result.recovered_task_ids == (successful_task,)
-    assert result.waiting_for_approval_task_ids == (waiting_task,)
+    assert result.waiting_for_approval_task_ids == ()
     assert {
         item.task_id: (item.status, item.reason)
         for item in result.unresolved_tasks
     } == {
         created_task: (
             TaskStatus.CREATED,
-            ("Task is still CREATED without a pending approval; its "
-            "execution outcome cannot be inferred."),
+            "Task is still CREATED without an approved plan.",
+        ),
+        waiting_task: (
+            TaskStatus.WAITING_FOR_APPROVAL,
+            "Pending approval is not a valid initial plan approval.",
         ),
         running_without_execution: (
             TaskStatus.RUNNING,
@@ -462,7 +468,7 @@ def test_recover_returns_classification_for_multiple_tasks(components):
     }
 
 
-def test_recover_reports_pending_approvals_on_non_waiting_task_as_error(
+def test_recover_reports_pending_approvals_on_non_waiting_task_as_unresolved(
     components,
 ):
     state_manager, _, recovery = components
@@ -481,12 +487,10 @@ def test_recover_reports_pending_approvals_on_non_waiting_task_as_error(
     )
     state_manager.connection.commit()
 
-    with pytest.raises(
-        RecoveryError,
-        match=f"Task {task_id} has pending approvals while its status is CREATED",
-    ):
-        recovery.recover()
+    result = recovery.recover()
 
+    assert result.unresolved_tasks[0].task_id == task_id
+    assert "conflict" in result.unresolved_tasks[0].reason
     assert recovery.approval_manager.get_approval(
         approval.approval_id
     ).status == ApprovalStatus.PENDING
@@ -697,10 +701,17 @@ def test_durable_plan_progress_prevents_recovering_single_tool_as_task_success(
             separators=(",", ":"),
         ),
     ]
+    source_approval = recovery.approval_manager.request_approval(
+        running_task,
+        "PLAN_APPROVAL",
+        {"plan": plan.model_dump(mode="json"), "revision": 0},
+    )
+    recovery.approval_manager.approve(source_approval.approval_id)
+
     state_manager.save_execution_progress(
         running_task,
         {
-            "approval_id": "plan-approval",
+            "approval_id": source_approval.approval_id,
             "revision": 0,
             "plan_json": plan_json,
             "plan_hash": plan_hash,
