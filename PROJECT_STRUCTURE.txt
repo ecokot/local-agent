@@ -1,7 +1,7 @@
-ЭТАП: 11.A–11.B объединены; 11.C.1 принят; 11.D запланирован
-БАЗА СНИМКА: main 3288faa9 + изменения PR #44 (ещё не объединён)
+ЭТАП: 11.C.1 принят; 11.C.2 в работе
+БАЗА СНИМКА: main dda456fa; рабочая ветка stage-11c2-path-configuration
 ДАТА: 2026-12-08
-ИСТОЧНИК: GitHub tracked-file inventory ветки PR #44
+ИСТОЧНИК: GitHub tracked-file inventory ветки stage-11c2-path-configuration
 
 СТРУКТУРА ПРОЕКТА
 local-agent
@@ -138,6 +138,7 @@ local-agent
 |   +--- test_workspace.py
 |   \--- test_write_file.py
 +--- .gitignore
++--- config.example.toml
 +--- .python-version
 +--- check_model.py
 +--- MODULE_CONTRACTS.md
