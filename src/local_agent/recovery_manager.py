@@ -134,6 +134,14 @@ class RecoveryManager:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     @staticmethod
+    def _revision_matches(value: object, expected: int) -> bool:
+        return (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and value == expected
+        )
+
+    @staticmethod
     def _approval_hash_matches(approval) -> bool:
         try:
             _, digest = ApprovalManager._serialize_parameters(approval.parameters)
@@ -162,7 +170,9 @@ class RecoveryManager:
             not isinstance(revision, int)
             or isinstance(revision, bool)
             or revision < 0
-            or approval.parameters.get("revision") != revision
+            or not self._revision_matches(
+                approval.parameters.get("revision"), revision
+            )
         ):
             raise RecoveryError("source plan approval revision does not match progress")
         try:
@@ -208,7 +218,9 @@ class RecoveryManager:
                         len(pending_approvals) == 1
                         and pending_approvals[0].task_id == task_id
                         and pending_approvals[0].action_type == "PLAN_APPROVAL"
-                        and pending_approvals[0].parameters.get("revision") == 0
+                        and self._revision_matches(
+                            pending_approvals[0].parameters.get("revision"), 0
+                        )
                         and self._approval_hash_matches(pending_approvals[0])
                     )
                     if valid_initial_plan:
@@ -240,8 +252,10 @@ class RecoveryManager:
                         len(pending_approvals) == 1
                         and pending_approvals[0].task_id == task_id
                         and pending_approvals[0].action_type == "PLAN_APPROVAL"
-                        and pending_approvals[0].parameters.get("revision")
-                        == next_revision
+                        and self._revision_matches(
+                            pending_approvals[0].parameters.get("revision"),
+                            next_revision,
+                        )
                         and ApprovalManager._serialize_parameters(
                             pending_approvals[0].parameters
                         )[1] == pending_approvals[0].parameters_hash
