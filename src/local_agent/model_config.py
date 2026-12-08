@@ -5,6 +5,8 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
+
+
 DEFAULT_BASE_URL = "http://localhost:1235/v1"
 DEFAULT_API_KEY = "lm-studio"
 DEFAULT_TIMEOUT = 120.0
