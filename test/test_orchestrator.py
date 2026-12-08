@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 import pytest
 
 from local_agent.agents.stubs import StubExecutor, StubPlanner, StubReviewer
@@ -640,3 +643,129 @@ def test_revision_planner_exception_marks_task_failed_and_keeps_feedback(
         history = state.get_review_history(initial.task_id)
         assert len(history) == 1
         assert history[0]["feedback"] == "Rejected by reviewer"
+
+
+def _persist_progress_for_continuation(
+    state_manager, task_id, approval, *, status="RUNNING",
+    pending_approval_id=None, plan=None,
+):
+    plan = plan or Plan.model_validate(approval.parameters["plan"])
+    plan_json = json.dumps(
+        plan.model_dump(mode="json"),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    plan_hash = hashlib.sha256(plan_json.encode("utf-8")).hexdigest()
+    state_manager.save_execution_progress(task_id, {
+        "approval_id": approval.approval_id,
+        "revision": approval.parameters["revision"],
+        "plan_json": plan_json,
+        "plan_hash": plan_hash,
+        "next_step": 0,
+        "steps_json": "[]",
+        "status": status,
+        "pending_approval_id": pending_approval_id,
+    })
+
+
+def _continuation_orchestrator(state, approvals):
+    return Orchestrator(
+        state_manager=state,
+        approval_manager=approvals,
+        planner=StubPlanner(),
+        executor=StubExecutor(),
+        reviewer=StubReviewer(),
+        verification_executor=PassingVerificationExecutor(),
+    )
+
+
+def test_continuation_context_exposes_initial_pending_plan(tmp_path):
+    with StateManager(tmp_path / "agent.db") as state, ApprovalManager(
+        connection=state.connection, state_manager=state,
+    ) as approvals:
+        orchestrator = _continuation_orchestrator(state, approvals)
+        pending = orchestrator.prepare_task("Continue initial plan")
+
+        context = orchestrator.get_continuation_context(pending.task_id)
+
+        assert context["available"] is True
+        assert context["kind"] == "plan"
+        assert context["plan_approval"].approval_id == pending.approval_id
+
+
+def test_continuation_context_exposes_approved_action_waiting_for_decision(
+    tmp_path,
+):
+    with StateManager(tmp_path / "agent.db") as state, ApprovalManager(
+        connection=state.connection, state_manager=state,
+    ) as approvals:
+        orchestrator = _continuation_orchestrator(state, approvals)
+        plan_approval = orchestrator.prepare_task("Continue action")
+        approvals.approve(plan_approval.approval_id)
+        action = approvals.request_approval(
+            plan_approval.task_id, "WRITE_FILE", {"path": "out.txt"},
+        )
+        _persist_progress_for_continuation(
+            state, plan_approval.task_id, plan_approval,
+            status="WAITING_FOR_APPROVAL",
+            pending_approval_id=action.approval_id,
+        )
+
+        context = orchestrator.get_continuation_context(plan_approval.task_id)
+
+        assert context["available"] is True
+        assert context["kind"] == "action"
+        assert context["plan_approval"].approval_id == plan_approval.approval_id
+        assert context["action_approval"].approval_id == action.approval_id
+
+
+def test_continuation_context_blocks_uncertain_dispatch_crash_window(
+    tmp_path,
+):
+    with StateManager(tmp_path / "agent.db") as state, ApprovalManager(
+        connection=state.connection, state_manager=state,
+    ) as approvals:
+        orchestrator = _continuation_orchestrator(state, approvals)
+        plan_approval = orchestrator.prepare_task("Uncertain dispatch")
+        approvals.approve(plan_approval.approval_id)
+        action = approvals.request_approval(
+            plan_approval.task_id, "WRITE_FILE", {"path": "out.txt"},
+        )
+        _persist_progress_for_continuation(
+            state, plan_approval.task_id, plan_approval,
+            status="IN_PROGRESS",
+        )
+
+        context = orchestrator.get_continuation_context(plan_approval.task_id)
+
+        assert context["available"] is False
+        assert "uncertain" in context["reason"].lower()
+        assert approvals.get_approval(action.approval_id).status == ApprovalStatus.PENDING
+
+
+def test_continuation_context_blocks_substituted_plan_approval(tmp_path):
+    with StateManager(tmp_path / "agent.db") as state, ApprovalManager(
+        connection=state.connection, state_manager=state,
+    ) as approvals:
+        orchestrator = _continuation_orchestrator(state, approvals)
+        plan_approval = orchestrator.prepare_task("Invalid provenance")
+        approvals.approve(plan_approval.approval_id)
+        _persist_progress_for_continuation(
+            state, plan_approval.task_id, plan_approval,
+        )
+        other_task = state.create_task("Other task")
+        substituted = approvals.request_approval(
+            other_task, "PLAN_APPROVAL",
+            plan_approval.parameters,
+        )
+        state.connection.execute(
+            "UPDATE execution_progress SET approval_id = ? WHERE task_id = ?",
+            (substituted.approval_id, plan_approval.task_id),
+        )
+        state.connection.commit()
+
+        context = orchestrator.get_continuation_context(plan_approval.task_id)
+
+        assert context["available"] is False
+        assert "provenance" in context["reason"].lower()
