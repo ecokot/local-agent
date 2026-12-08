@@ -193,3 +193,32 @@ def test_main_closes_recorder_when_recovery_fails(
     assert created_recorders[0].closed is True
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         created_recorders[0]._connection.execute("SELECT 1")
+
+
+def test_main_rejects_invalid_model_configuration_before_startup(
+    monkeypatch,
+    tmp_path,
+):
+    project_root = _set_project_root(monkeypatch, tmp_path, local_agent)
+
+    def reject_configuration(cls):
+        from local_agent.model_config import ModelConfigurationError
+
+        raise ModelConfigurationError("planner model ID is missing")
+
+    monkeypatch.setattr(
+        local_agent.ModelSettings,
+        "from_env",
+        classmethod(reject_configuration),
+    )
+
+    class ForbiddenModelClient:
+        def __init__(self, **kwargs):
+            raise AssertionError("ModelClient must not be created")
+
+    monkeypatch.setattr(local_agent, "ModelClient", ForbiddenModelClient)
+
+    with pytest.raises(ValueError, match="planner model ID"):
+        local_agent.main()
+
+    assert not (project_root / "data").exists()
