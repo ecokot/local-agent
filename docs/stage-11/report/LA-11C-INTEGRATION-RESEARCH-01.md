@@ -11,7 +11,7 @@
 - **Проверенный итоговый HEAD исходного кода:** `3288faa9e1f2981df5351ffd69e2737fa0632959`
 - **Среда выполнения:** исследование GitHub-репозитория; файлы читались по фиксированному commit. Локальная Windows-среда, Python, pytest, Ruff и локальная LLM не запускались.
 - **Рабочая ветка:** `stage-11c-integration-research`
-- **Итоговый commit / PR:** `af776e893a6407ee72790d6ff4111d0912c2e79c`; PR не создавался.
+- **Итоговый commit / PR:** актуальный HEAD ветки `stage-11c-integration-research` (точный SHA приведён в handoff); PR не создавался.
 
 ## 2. Краткий результат
 
@@ -363,12 +363,12 @@ ToolExecutor требует GitTool, а GitTool проверяет, что Works
 
 - **Ветка:** `stage-11c-integration-research`
 - **Базовый commit:** `3288faa9e1f2981df5351ffd69e2737fa0632959`
-- **HEAD при передаче на ревизию:** `af776e893a6407ee72790d6ff4111d0912c2e79c`
-- **Итоговый commit:** `af776e893a6407ee72790d6ff4111d0912c2e79c`
+- **HEAD при передаче на ревизию:** актуальный HEAD ветки `stage-11c-integration-research`; точный SHA приведён в handoff.
+- **Итоговый commit:** актуальный HEAD ветки `stage-11c-integration-research`; точный SHA приведён в handoff.
 - **PR head SHA:** не создавался.
 - **PR:** нет.
 - **git status:** локальный git status не запускался; рабочая ветка создана от точного main SHA, commit добавляет только отчёт.
-- **git diff --stat:** GitHub compare `3288faa9... ` → `af776e89...`: 1 file changed, 504 insertions, 0 deletions (первоначальный отчёт); после форматирования по шаблону итоговый commit содержит обновлённую версию того же единственного файла.
+- **git diff --stat:** GitHub compare `3288faa9...` → текущий HEAD ветки: 1 file changed, 411 insertions, 0 deletions.
 - **git diff --check:** не запускался.
 - **Пользовательские изменения до начала работы:** не проверялись, так как локальная рабочая копия не использовалась.
 - **Незакоммиченные изменения после работы:** локальное состояние не проверялось; в GitHub ветке итоговый commit зафиксирован.
