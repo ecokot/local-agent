@@ -62,7 +62,9 @@ class ModelClient:
             or not isinstance(message.get("content"), str)
             for message in messages
         ):
-            raise ValueError("Every message must contain string role and content")
+            raise ModelRequestError(
+                "Every message must contain string role and content"
+            )
         if sum(len(message["content"]) for message in messages) > MAX_INPUT_CHARS:
             raise ModelRequestError(
                 "Model input exceeds the configured character limit"
