@@ -95,7 +95,10 @@ class ToolExecutorAdapter:
                 return ExecutionResult(
                     success=False,
                     errors=[
-                        "Pending action has no invocation identity; dispatch is blocked."
+                        (
+                            "Pending action has no invocation identity; "
+                            "dispatch is blocked."
+                        )
                     ],
                     step_results=deepcopy(progress.step_results),
                 )
