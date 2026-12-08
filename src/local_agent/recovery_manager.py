@@ -5,7 +5,10 @@ from typing import ClassVar
 
 from local_agent.approval_manager import ApprovalManager
 from local_agent.execution.models import ExecutionEventType
-from local_agent.execution.recorder import ExecutionRecorder
+from local_agent.execution.recorder import (
+    ExecutionRecorder,
+    ExecutionRecorderError,
+)
 from local_agent.models import ApprovalStatus, ExecutionStatus
 from local_agent.models.plan import Plan
 from local_agent.state_manager import StateManager, TaskStatus
@@ -192,7 +195,25 @@ class RecoveryManager:
             ToolExecutorAdapter._validate_persisted_state(
                 progress, stored_plan, states
             )
-        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            if progress["status"] == "WAITING_FOR_APPROVAL":
+                step_index = progress["next_step"]
+                step = stored_plan.steps[step_index]
+                invocation_id = states[step_index].get("invocation_id")
+                if not isinstance(invocation_id, str) or not invocation_id:
+                    raise RecoveryError(
+                        "waiting step has no invocation identity"
+                    )
+                invocation = self.execution_recorder.get_invocation(
+                    task_id, invocation_id, step.action, step.parameters
+                )
+                if invocation is None or invocation["status"] != "PREPARED":
+                    raise RecoveryError(
+                        "waiting step has no matching prepared invocation"
+                    )
+        except (
+            ExecutionRecorderError, KeyError, TypeError, ValueError,
+            json.JSONDecodeError,
+        ) as exc:
             raise RecoveryError("durable step progress is invalid") from exc
 
     def recover(self) -> RecoveryResult:
