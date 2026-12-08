@@ -241,7 +241,11 @@ class UserInterface:
                 "Введите y или n.",
             )
             if decision == "n":
-                self.orchestrator.reject_plan(plan_approval.approval_id)
+                try:
+                    self.orchestrator.reject_plan(plan_approval.approval_id)
+                except Exception:
+                    print("Не удалось отклонить план; состояние задачи не подтверждено.")
+                    return
                 print("План отклонён. Задача отменена.")
                 return
             try:
@@ -263,13 +267,21 @@ class UserInterface:
                 "Введите y, n или c.",
             )
             if decision == "n":
-                self.approval_manager.reject(action.approval_id)
-                self.orchestrator.clear_execution_progress(task_id)
+                try:
+                    self.approval_manager.reject(action.approval_id)
+                    self.orchestrator.clear_execution_progress(task_id)
+                except Exception:
+                    print("Не удалось отклонить действие; состояние задачи не подтверждено.")
+                    return
                 print("Действие отклонено. Задача завершена с ошибкой.")
                 return
             if decision == "c":
-                self.approval_manager.cancel(action.approval_id)
-                self.orchestrator.clear_execution_progress(task_id)
+                try:
+                    self.approval_manager.cancel(action.approval_id)
+                    self.orchestrator.clear_execution_progress(task_id)
+                except Exception:
+                    print("Не удалось отменить действие; состояние задачи не подтверждено.")
+                    return
                 print("Действие отменено. Задача отменена.")
                 return
             try:
@@ -333,16 +345,28 @@ class UserInterface:
                     "Введите y, n или c.",
                 )
                 if decision == "n":
-                    self.approval_manager.reject(pending.approval_id)
-                    self.orchestrator.clear_execution_progress(pending.task_id)
+                    try:
+                        self.approval_manager.reject(pending.approval_id)
+                        self.orchestrator.clear_execution_progress(pending.task_id)
+                    except Exception:
+                        print("Не удалось отклонить действие; состояние задачи не подтверждено.")
+                        return
                     print("Действие отклонено. Задача завершена с ошибкой.")
                     return
                 if decision == "c":
-                    self.approval_manager.cancel(pending.approval_id)
-                    self.orchestrator.clear_execution_progress(pending.task_id)
+                    try:
+                        self.approval_manager.cancel(pending.approval_id)
+                        self.orchestrator.clear_execution_progress(pending.task_id)
+                    except Exception:
+                        print("Не удалось отменить действие; состояние задачи не подтверждено.")
+                        return
                     print("Действие отменено. Задача отменена.")
                     return
-                self.approval_manager.approve(pending.approval_id)
+                try:
+                    self.approval_manager.approve(pending.approval_id)
+                except Exception:
+                    print("Не удалось применить решение по действию; выполнение не запускалось.")
+                    return
                 try:
                     result = self.orchestrator.execute_approved_plan(approval_id)
                 except Exception:
@@ -360,10 +384,18 @@ class UserInterface:
                     {"y", "n"}, "Введите y или n.",
                 )
                 if decision == "n":
-                    self.orchestrator.reject_plan(approval_id)
+                    try:
+                        self.orchestrator.reject_plan(approval_id)
+                    except Exception:
+                        print("Не удалось отклонить план; состояние задачи не подтверждено.")
+                        return
                     print("Изменённый план отклонён. Задача отменена.")
                     return
-                self.approval_manager.approve(approval_id)
+                try:
+                    self.approval_manager.approve(approval_id)
+                except Exception:
+                    print("Не удалось применить решение по плану; выполнение не запускалось.")
+                    return
                 continue
 
             if isinstance(result, ReviewResult):
