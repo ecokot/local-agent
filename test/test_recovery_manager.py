@@ -220,8 +220,10 @@ def test_running_task_with_pending_approval_is_unresolved(components):
     )
     state_manager.connection.commit()
 
-    with pytest.raises(RecoveryError, match="has pending approvals"):
-        recovery_manager.recover()
+    result = recovery_manager.recover()
+
+    assert state_manager.get_state(task_id) == TaskStatus.RUNNING
+    assert [item.task_id for item in result.unresolved_tasks] == [task_id]
 
 def test_pending_approval_survives_restart(tmp_path):
     database_path = tmp_path / "agent.db"
