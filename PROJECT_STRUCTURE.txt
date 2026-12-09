@@ -1,4 +1,4 @@
-ЭТАП: 11.C.1 и 11.C.2 приняты; 11.D v2 одобрен, испытание разрешено
+ЭТАП: 11.C.1 и 11.C.2 приняты; 11.D принят по целевой функции Recovery с ограничениями
 БАЗА СНИМКА: main 97736c02; рабочая ветка stage-11d-real-model-recovery-test
 ДАТА: 2026-12-09
 ИСТОЧНИК: GitHub tracked-file inventory main и рабочей ветки stage-11d-real-model-recovery-test
@@ -25,13 +25,15 @@ local-agent
 |   |   |   +--- LA-11B-01.md
 |   |   |   +--- LA-11C1-01.md
 |   |   |   +--- LA-11C2-01.md
-|   |   |   \--- LA-11D-01.md
+|   |   |   +--- LA-11D-01.md
+|   |   |   \--- LA-11D-01-v3.md
 |   |   \--- task
 |   |       +--- LA-11A-01.md
 |   |       +--- LA-11B-01.md
 |   |       +--- LA-11C1-01.md
 |   |       +--- LA-11C2-01.md
-|   |       \--- LA-11D-01.md
+|   |       +--- LA-11D-01.md
+|   |       \--- LA-11D-01-v3.md
 |   +--- stage-10
 |   |   +--- report
 |   |   |   +--- LA-10A-01.md
