@@ -1,7 +1,7 @@
-ЭТАП: 11.C.1 принят; 11.C.2 в работе
-БАЗА СНИМКА: main dda456fa; рабочая ветка stage-11c2-path-configuration
-ДАТА: 2026-12-08
-ИСТОЧНИК: GitHub tracked-file inventory ветки stage-11c2-path-configuration
+ЭТАП: 11.C.1 и 11.C.2 приняты; 11.D принят по целевой функции Recovery с ограничениями
+БАЗА СНИМКА: main 97736c02; рабочая ветка stage-11d-real-model-recovery-test
+ДАТА: 2026-12-09
+ИСТОЧНИК: GitHub tracked-file inventory main и рабочей ветки stage-11d-real-model-recovery-test
 
 СТРУКТУРА ПРОЕКТА
 local-agent
@@ -24,12 +24,16 @@ local-agent
 |   |   |   +--- LA-11A-01.md
 |   |   |   +--- LA-11B-01.md
 |   |   |   +--- LA-11C1-01.md
-|   |   |   \--- LA-11C2-01.md
+|   |   |   +--- LA-11C2-01.md
+|   |   |   +--- LA-11D-01.md
+|   |   |   \--- LA-11D-01-v3.md
 |   |   \--- task
 |   |       +--- LA-11A-01.md
 |   |       +--- LA-11B-01.md
 |   |       +--- LA-11C1-01.md
-|   |       \--- LA-11C2-01.md
+|   |       +--- LA-11C2-01.md
+|   |       +--- LA-11D-01.md
+|   |       \--- LA-11D-01-v3.md
 |   +--- stage-10
 |   |   +--- report
 |   |   |   +--- LA-10A-01.md
