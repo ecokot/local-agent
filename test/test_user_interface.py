@@ -537,6 +537,17 @@ def patch_application_startup(monkeypatch, recovery_fails=False):
         timeout=120.0,
         models={"planner": "test-model", "reviewer": "test-model"},
     )
+    fake_paths = SimpleNamespace(
+        database_path=FakePath("database", "agent.db"),
+        trace_directory=FakePath("traces"),
+        workspace_path=FakePath("workspace"),
+        create_directories=lambda: None,
+    )
+    monkeypatch.setattr(
+        local_agent.ApplicationPaths,
+        "defaults",
+        classmethod(lambda cls, _project_root: fake_paths),
+    )
     monkeypatch.setattr(local_agent, "Path", FakePath)
     monkeypatch.setattr(local_agent, "StateManager", FakeStateManager)
     monkeypatch.setattr(local_agent, "ApprovalManager", FakeApprovalManager)
@@ -567,10 +578,10 @@ def test_startup_recovery_precedes_ui_and_blocks_ui_on_error(
 
     if recovery_fails:
         with pytest.raises(RuntimeError, match="recovery failed"):
-            local_agent.main()
+            local_agent.main([])
         assert events == ["recovery"]
     else:
-        local_agent.main()
+        local_agent.main([])
         assert events == ["recovery", "ui-created", "ui-run"]
 
 

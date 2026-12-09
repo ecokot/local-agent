@@ -55,7 +55,7 @@ def test_main_recovers_before_ui_and_closes_resources(
 ):
     calls = []
     captured = {}
-    _set_project_root(monkeypatch, tmp_path, local_agent)
+    project_root = _set_project_root(monkeypatch, tmp_path, local_agent)
     clients = _stub_model_dependencies(monkeypatch, local_agent)
 
     class FakeRecoveryManager:
@@ -95,14 +95,16 @@ def test_main_recovers_before_ui_and_closes_resources(
     monkeypatch.setattr(local_agent, "RecoveryManager", FakeRecoveryManager)
     monkeypatch.setattr(local_agent, "UserInterface", FakeUserInterface)
 
-    local_agent.main()
+    local_agent.main([])
 
     state_manager = captured["state_manager"]
     execution_recorder = captured["execution_recorder"]
     approval_manager = captured["approval_manager"]
 
     assert calls == ["recover", "ui"]
+    assert state_manager.database_path == project_root / "data" / "agent.db"
     assert execution_recorder.database_path == str(state_manager.database_path)
+    assert execution_recorder.trace_directory == project_root / "data" / "traces"
     assert approval_manager.connection is state_manager.connection
     assert "task-123" in capsys.readouterr().out
     assert len(clients) == 1 and clients[0].closed is True
@@ -143,7 +145,7 @@ def test_main_does_not_start_ui_when_recovery_fails_and_closes_client(
     )
 
     with pytest.raises(RecoveryError, match="task-456"):
-        local_agent.main()
+        local_agent.main([])
 
     assert interface_constructed is False
     assert len(clients) == 1 and clients[0].closed is True
@@ -187,7 +189,7 @@ def test_main_closes_recorder_when_recovery_fails(
     )
 
     with pytest.raises(RecoveryError, match="task-789"):
-        local_agent.main()
+        local_agent.main([])
 
     assert len(created_recorders) == 1
     assert created_recorders[0].closed is True
@@ -219,6 +221,93 @@ def test_main_rejects_invalid_model_configuration_before_startup(
     monkeypatch.setattr(local_agent, "ModelClient", ForbiddenModelClient)
 
     with pytest.raises(ValueError, match="planner model ID"):
-        local_agent.main()
+        local_agent.main([])
 
+    assert not (project_root / "data").exists()
+
+
+
+def test_main_uses_configured_database_traces_and_workspace(
+    monkeypatch,
+    tmp_path,
+):
+    project_root = _set_project_root(monkeypatch, tmp_path, local_agent)
+    clients = _stub_model_dependencies(monkeypatch, local_agent)
+    config_path = tmp_path / "profiles" / "test.toml"
+    config_path.parent.mkdir()
+    config_path.write_text(
+        """
+[paths]
+database_path = "../isolated/agent.db"
+trace_directory = "../isolated/traces"
+workspace_path = "../isolated/workspace"
+""",
+        encoding="utf-8",
+    )
+    expected_database = (tmp_path / "isolated/agent.db").resolve()
+    expected_traces = (tmp_path / "isolated/traces").resolve()
+    expected_workspace = (tmp_path / "isolated/workspace").resolve()
+    captured = {}
+
+    class FakeRecoveryManager:
+        def __init__(
+            self,
+            *,
+            state_manager,
+            execution_recorder,
+            approval_manager,
+        ):
+            captured["state_manager"] = state_manager
+            captured["execution_recorder"] = execution_recorder
+            captured["approval_manager"] = approval_manager
+
+        def recover(self):
+            return RecoveryResult(
+                recovered_task_ids=(),
+                waiting_for_approval_task_ids=(),
+                unresolved_tasks=(),
+            )
+
+    class FakeUserInterface:
+        def __init__(self, **kwargs):
+            pass
+
+        def run(self):
+            pass
+
+    monkeypatch.setattr(local_agent, "RecoveryManager", FakeRecoveryManager)
+    monkeypatch.setattr(local_agent, "UserInterface", FakeUserInterface)
+    monkeypatch.setattr(
+        local_agent,
+        "_build_orchestrator",
+        lambda **kwargs: captured.update(kwargs) or object(),
+    )
+
+    local_agent.main(["--config", str(config_path)])
+
+    state_manager = captured["state_manager"]
+    execution_recorder = captured["execution_recorder"]
+    assert state_manager.database_path == expected_database
+    assert execution_recorder.database_path == str(expected_database)
+    assert execution_recorder.trace_directory == expected_traces
+    assert captured["workspace_path"] == expected_workspace
+    assert expected_database.parent.is_dir()
+    assert expected_traces.is_dir()
+    assert expected_workspace.is_dir()
+    assert not (project_root / "data").exists()
+    assert len(clients) == 1 and clients[0].closed is True
+
+
+def test_main_rejects_missing_path_config_before_side_effects(
+    monkeypatch,
+    tmp_path,
+):
+    project_root = _set_project_root(monkeypatch, tmp_path, local_agent)
+    clients = _stub_model_dependencies(monkeypatch, local_agent)
+
+    with pytest.raises(SystemExit) as error:
+        local_agent.main(["--config", str(tmp_path / "missing.toml")])
+
+    assert error.value.code == 2
+    assert clients == []
     assert not (project_root / "data").exists()

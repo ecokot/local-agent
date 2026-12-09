@@ -1,3 +1,5 @@
+import argparse
+from collections.abc import Sequence
 from pathlib import Path
 
 from local_agent.agents.model_planner import ModelPlanner
@@ -22,6 +24,11 @@ from local_agent.model_client import ModelClient
 from local_agent.model_config import ModelSettings
 from local_agent.model_router import ModelRouter
 from local_agent.orchestrator import Orchestrator
+from local_agent.path_config import (
+    ApplicationPaths,
+    PathConfigurationError,
+    load_application_paths,
+)
 from local_agent.recovery_manager import RecoveryManager
 from local_agent.state_manager import StateManager
 from local_agent.user_interface import UserInterface
@@ -29,7 +36,7 @@ from local_agent.user_interface import UserInterface
 
 def _build_orchestrator(
     *,
-    project_root: Path,
+    workspace_path: Path,
     state_manager: StateManager,
     approval_manager: ApprovalManager,
     execution_recorder: ExecutionRecorder,
@@ -37,7 +44,7 @@ def _build_orchestrator(
     model_router: ModelRouter,
 ) -> Orchestrator:
     """Compose model roles and the existing Python-controlled execution path."""
-    workspace = Workspace(project_root)
+    workspace = Workspace(workspace_path)
     run_command_tool = RunCommandTool(
         ExecutionBackend(workspace=workspace)
     )
@@ -86,13 +93,26 @@ def _build_orchestrator(
     )
 
 
-def main() -> None:
-    project_root = Path(__file__).resolve().parents[2]
-    data_directory = project_root / "data"
-    database_path = data_directory / "agent.db"
-    trace_directory = data_directory / "traces"
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="local-agent")
+    parser.add_argument(
+        "--config",
+        type=Path,
+        help="Path to the TOML application paths configuration",
+    )
+    args = parser.parse_args(argv)
 
-    # Validate all required settings before opening the UI or creating tasks.
+    project_root = Path(__file__).resolve().parents[2]
+    try:
+        application_paths = (
+            load_application_paths(args.config)
+            if args.config is not None
+            else ApplicationPaths.defaults(project_root)
+        )
+    except PathConfigurationError as error:
+        parser.error(str(error))
+
+    # Validate model settings before creating application directories/resources.
     settings = ModelSettings.from_env()
     model_router = ModelRouter(settings.models)
     model_client = ModelClient(
@@ -102,17 +122,17 @@ def main() -> None:
     )
 
     try:
-        data_directory.mkdir(parents=True, exist_ok=True)
+        application_paths.create_directories()
 
         with (
-            StateManager(database_path) as state_manager,
+            StateManager(application_paths.database_path) as state_manager,
             ApprovalManager(
                 connection=state_manager.connection,
                 state_manager=state_manager,
             ) as approval_manager,
             ExecutionRecorder(
-                database_path,
-                trace_directory,
+                application_paths.database_path,
+                application_paths.trace_directory,
             ) as execution_recorder,
         ):
             recovery_result = RecoveryManager(
@@ -129,7 +149,7 @@ def main() -> None:
                 )
 
             orchestrator = _build_orchestrator(
-                project_root=project_root,
+                workspace_path=application_paths.workspace_path,
                 state_manager=state_manager,
                 approval_manager=approval_manager,
                 execution_recorder=execution_recorder,

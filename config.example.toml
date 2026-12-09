@@ -1,0 +1,4 @@
+[paths]
+database_path = "../local-agent-test-data/agent.db"
+trace_directory = "../local-agent-test-data/traces"
+workspace_path = "../local-agent-test-workspace"

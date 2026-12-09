@@ -1,7 +1,7 @@
-ЭТАП: 11.A–11.B объединены; 11.C.1 принят; 11.D запланирован
-БАЗА СНИМКА: main 3288faa9 + изменения PR #44 (ещё не объединён)
+ЭТАП: 11.C.1 принят; 11.C.2 в работе
+БАЗА СНИМКА: main dda456fa; рабочая ветка stage-11c2-path-configuration
 ДАТА: 2026-12-08
-ИСТОЧНИК: GitHub tracked-file inventory ветки PR #44
+ИСТОЧНИК: GitHub tracked-file inventory ветки stage-11c2-path-configuration
 
 СТРУКТУРА ПРОЕКТА
 local-agent
@@ -23,11 +23,13 @@ local-agent
 |   |   +--- report
 |   |   |   +--- LA-11A-01.md
 |   |   |   +--- LA-11B-01.md
-|   |   |   \--- LA-11C1-01.md
+|   |   |   +--- LA-11C1-01.md
+|   |   |   \--- LA-11C2-01.md
 |   |   \--- task
 |   |       +--- LA-11A-01.md
 |   |       +--- LA-11B-01.md
-|   |       \--- LA-11C1-01.md
+|   |       +--- LA-11C1-01.md
+|   |       \--- LA-11C2-01.md
 |   +--- stage-10
 |   |   +--- report
 |   |   |   +--- LA-10A-01.md
@@ -91,6 +93,7 @@ local-agent
 |   |   +--- model_client.py
 |   |   +--- model_config.py
 |   |   +--- model_router.py
+|   |   +--- path_config.py
 |   |   +--- orchestrator.py
 |   |   +--- recovery_manager.py
 |   |   +--- state_manager.py
@@ -105,6 +108,7 @@ local-agent
 |   +--- test_agent_models.py
 |   +--- test_agent_protocols.py
 |   +--- test_agent_stubs.py
+|   +--- test_application_paths.py
 |   +--- test_application_startup.py
 |   +--- test_approval_manager.py
 |   +--- test_approval_model.py
@@ -124,6 +128,7 @@ local-agent
 |   +--- test_orchestrator.py
 |   +--- test_plan_approval.py
 |   +--- test_plan_models.py
+|   +--- test_path_config.py
 |   +--- test_read_file.py
 |   +--- test_recovery_manager.py
 |   +--- test_result_codec.py
@@ -138,6 +143,7 @@ local-agent
 |   +--- test_workspace.py
 |   \--- test_write_file.py
 +--- .gitignore
++--- config.example.toml
 +--- .python-version
 +--- check_model.py
 +--- MODULE_CONTRACTS.md
