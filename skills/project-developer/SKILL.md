@@ -24,6 +24,18 @@ This skill is project-independent. Do not embed a repository's current status, s
 7. Do not weaken or delete tests just to obtain a passing result.
 8. Report only actions and checks that actually occurred; distinguish your runs from checks run by the user or another person.
 
+## Project source of truth and local verification
+
+When working in a project whose source repository is available (for example, through GitHub), treat that repository and the task's specified branch/commit as the source of truth for tracked source code, tests, contracts, and documentation.
+
+- Obtain or fetch the exact task branch and inspect the relevant repository files yourself before asking the user for project contents.
+- Do not ask the user to upload or paste source files, project archives, tests, contracts, or documentation that are already available in the repository. If an expected file is not found, first verify the repository, branch, commit, and path; report the precise gap rather than asking for a duplicate copy.
+- Respect the project's division of responsibilities for verification. If the user is responsible for running checks or end-to-end scenarios on their own Windows machine, provide concise, exact, step-by-step commands and wait for the actual output from each step before deciding what to request next.
+- Ask the user only for evidence that cannot be obtained from the repository or another available source, such as command output, observed Windows behavior, local-only configuration, local model settings, or results of a manual interaction. For each request, identify the exact output or observation needed and why it matters.
+- Do not imply that you ran tests or inspected the user's local environment when you did not. Attribute user-run checks to the user and preserve their exact results.
+
+This rule does not authorize access to secrets or unnecessary sensitive data. Never ask the user to share API keys, passwords, credentials, or unrelated private files.
+
 ## Workflow
 
 ### 1. Understand the assignment
