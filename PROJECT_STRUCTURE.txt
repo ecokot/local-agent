@@ -1,4 +1,4 @@
-ЭТАП: 11.C.1 и 11.C.2 приняты; подготовлена постановка 11.D v2
+ЭТАП: 11.C.1 и 11.C.2 приняты; 11.D v2 одобрен, испытание разрешено
 БАЗА СНИМКА: main 97736c02; рабочая ветка stage-11d-real-model-recovery-test
 ДАТА: 2026-12-09
 ИСТОЧНИК: GitHub tracked-file inventory main и рабочей ветки stage-11d-real-model-recovery-test
