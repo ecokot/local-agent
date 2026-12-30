@@ -43,7 +43,7 @@ $env:LOCAL_AGENT_OLLAMA_API_KEY = "your-local-key"
 uv run local-agent --config .\config.toml
 ```
 
-Omit `api_key_env` when a server does not require a key. The default
+Omit `api_key_env` when a server does not require a key. The example
 endpoints are LM Studio `http://localhost:1235/v1` and Ollama
 `http://localhost:11434/v1`.
 
