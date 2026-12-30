@@ -189,7 +189,8 @@ def _validate_url(value: object, label: str) -> str:
         or parsed.fragment
     ):
         raise ModelConfigurationError(
-            f"{label} must be a valid HTTP(S) URL without credentials, query, or fragment"
+            f"{label} must be a valid HTTP(S) URL without credentials, "
+            "query, or fragment"
         )
     return url
 
