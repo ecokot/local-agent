@@ -178,3 +178,52 @@ def test_toml_config_rejects_invalid_endpoint_url(tmp_path):
 
     with pytest.raises(ModelConfigurationError, match="valid HTTP"):
         ModelSettings.from_toml(path, {})
+
+
+def test_toml_without_models_section_uses_legacy_environment(tmp_path):
+    path = tmp_path / "legacy.toml"
+    path.write_text(
+        """
+[paths]
+database_path = "db"
+trace_directory = "traces"
+workspace_path = "workspace"
+""",
+        encoding="utf-8",
+    )
+    settings = ModelSettings.from_toml(
+        path, {"LOCAL_AGENT_MODEL_ID": "legacy-model"}
+    )
+
+    assert settings.models == {
+        "planner": "legacy-model",
+        "reviewer": "legacy-model",
+    }
+    assert settings.providers == {
+        "planner": "default",
+        "reviewer": "default",
+    }
+
+
+def test_toml_config_rejects_unknown_provider_fields(tmp_path):
+    path = _write_provider_config(tmp_path)
+    content = path.read_text(encoding="utf-8").replace(
+        'base_url = "http://localhost:1235/v1"',
+        'base_url = "http://localhost:1235/v1"\nsecret = "not-allowed"',
+    )
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ModelConfigurationError, match="Invalid configuration"):
+        ModelSettings.from_toml(path, {})
+
+
+def test_toml_config_rejects_missing_role_assignment(tmp_path):
+    path = _write_provider_config(tmp_path)
+    content = path.read_text(encoding="utf-8").replace(
+        '[models.roles.reviewer]\nprovider = "ollama"\nmodel = "reviewer-model"\n',
+        "",
+    )
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ModelConfigurationError, match="exactly planner and reviewer"):
+        ModelSettings.from_toml(path, {})
