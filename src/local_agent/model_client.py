@@ -86,10 +86,15 @@ class ModelClient:
                 f"Model API request failed{suffix}"
             ) from None
 
-        if not response.choices:
-            raise ModelResponseError("Model returned no choices")
-
-        content = response.choices[0].message.content
+        try:
+            choices = response.choices
+            if not choices:
+                raise ModelResponseError("Model returned no choices")
+            content = choices[0].message.content
+        except (AttributeError, IndexError, TypeError):
+            raise ModelResponseError(
+                "Model returned an invalid response structure"
+            ) from None
 
         if not isinstance(content, str) or not content.strip():
             raise ModelResponseError("Model returned empty content")
