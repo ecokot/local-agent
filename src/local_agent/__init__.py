@@ -1,5 +1,5 @@
 import argparse
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from local_agent.agents.model_planner import ModelPlanner
@@ -42,6 +42,7 @@ def _build_orchestrator(
     execution_recorder: ExecutionRecorder,
     model_client: ModelClient,
     model_router: ModelRouter,
+    model_clients: Mapping[str, ModelClient] | None = None,
 ) -> Orchestrator:
     """Compose model roles and the existing Python-controlled execution path."""
     workspace = Workspace(workspace_path)
@@ -72,13 +73,19 @@ def _build_orchestrator(
         workspace=workspace,
     )
 
+    planner_client = model_client
+    reviewer_client = model_client
+    if model_clients is not None and hasattr(model_router, "get_provider"):
+        planner_client = model_clients[model_router.get_provider("planner")]
+        reviewer_client = model_clients[model_router.get_provider("reviewer")]
+
     planner = ModelPlanner(
-        model_client=model_client,
+        model_client=planner_client,
         model_router=model_router,
         context_manager=ContextManager(),
     )
     reviewer = ModelReviewer(
-        model_client=model_client,
+        model_client=reviewer_client,
         model_router=model_router,
         context_manager=ContextManager(),
     )
@@ -98,7 +105,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--config",
         type=Path,
-        help="Path to the TOML application paths configuration",
+        help="Path to the TOML application configuration",
     )
     args = parser.parse_args(argv)
 
@@ -109,18 +116,42 @@ def main(argv: Sequence[str] | None = None) -> None:
             if args.config is not None
             else ApplicationPaths.defaults(project_root)
         )
-    except PathConfigurationError as error:
+        settings = (
+            ModelSettings.from_toml(args.config)
+            if args.config is not None
+            else ModelSettings.from_env()
+        )
+    except (PathConfigurationError, ValueError) as error:
         parser.error(str(error))
 
-    # Validate model settings before creating application directories/resources.
-    settings = ModelSettings.from_env()
-    model_router = ModelRouter(settings.models)
-    model_client = ModelClient(
-        base_url=settings.base_url,
-        api_key=settings.api_key,
-        timeout=settings.timeout,
+    router = ModelRouter(
+        settings.models,
+        getattr(settings, "providers", None),
     )
+    endpoints = getattr(settings, "endpoints", None)
+    if endpoints:
+        model_clients: dict[str, ModelClient] = {}
+        try:
+            for provider, endpoint in endpoints.items():
+                model_clients[provider] = ModelClient(
+                    base_url=endpoint.base_url,
+                    api_key=endpoint.api_key,
+                    timeout=endpoint.timeout,
+                )
+        except Exception:
+            for client in model_clients.values():
+                client.close()
+            raise
+    else:
+        model_clients = {
+            "default": ModelClient(
+                base_url=settings.base_url,
+                api_key=settings.api_key,
+                timeout=settings.timeout,
+            )
+        }
 
+    model_client = next(iter(model_clients.values()))
     try:
         application_paths.create_directories()
 
@@ -154,7 +185,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                 approval_manager=approval_manager,
                 execution_recorder=execution_recorder,
                 model_client=model_client,
-                model_router=model_router,
+                model_router=router,
+                model_clients=model_clients,
             )
             interface = UserInterface(
                 orchestrator=orchestrator,
@@ -163,4 +195,5 @@ def main(argv: Sequence[str] | None = None) -> None:
             )
             interface.run()
     finally:
-        model_client.close()
+        for client in model_clients.values():
+            client.close()
