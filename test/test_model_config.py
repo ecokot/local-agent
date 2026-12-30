@@ -57,8 +57,14 @@ def test_invalid_timeout_is_rejected(timeout):
     [
         ({}, "planner"),
         ({"LOCAL_AGENT_MODEL_ID": "model", "LOCAL_AGENT_MODEL_REVIEWER": " "}, None),
-        ({"LOCAL_AGENT_MODEL_ID": "model", "LOCAL_AGENT_MODEL_BASE_URL": ""}, "BASE_URL"),
-        ({"LOCAL_AGENT_MODEL_ID": "model", "LOCAL_AGENT_MODEL_API_KEY": " "}, "API_KEY"),
+        (
+            {"LOCAL_AGENT_MODEL_ID": "model", "LOCAL_AGENT_MODEL_BASE_URL": ""},
+            "BASE_URL",
+        ),
+        (
+            {"LOCAL_AGENT_MODEL_ID": "model", "LOCAL_AGENT_MODEL_API_KEY": " "},
+            "API_KEY",
+        ),
     ],
 )
 def test_missing_or_invalid_configuration_fails_closed(environment, message):
@@ -148,7 +154,9 @@ def test_toml_config_supports_same_provider_for_both_roles(tmp_path):
 
 def test_toml_config_reads_secret_only_from_named_environment_variable(tmp_path):
     path = _write_provider_config(tmp_path, api_key_env="LOCAL_TEST_PROVIDER_KEY")
-    settings = ModelSettings.from_toml(path, {"LOCAL_TEST_PROVIDER_KEY": "secret-value"})
+    settings = ModelSettings.from_toml(
+        path, {"LOCAL_TEST_PROVIDER_KEY": "secret-value"}
+    )
 
     assert settings.endpoints["lm_studio"].api_key == "secret-value"
     assert "secret-value" not in repr(settings)
