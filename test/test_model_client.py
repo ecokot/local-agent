@@ -126,3 +126,43 @@ def test_api_error_does_not_expose_server_error_text_or_credentials():
 
     assert "secret-value" not in str(error.value)
     assert "secret-value" not in repr(error.value)
+
+
+def test_connection_error_is_classified_without_retry(monkeypatch):
+    from local_agent.model_client import ModelConnectionError
+
+    class FakeConnectionError(Exception):
+        pass
+
+    monkeypatch.setattr(
+        "local_agent.model_client.APIConnectionError",
+        FakeConnectionError,
+    )
+    with patch("local_agent.model_client.OpenAI") as mock_openai:
+        mock_openai.return_value.chat.completions.create.side_effect = (
+            FakeConnectionError("private connection detail")
+        )
+        client = ModelClient()
+
+        with pytest.raises(ModelConnectionError) as error:
+            client.complete(
+                model="test-model",
+                messages=[{"role": "user", "content": "Hello"}],
+            )
+
+    assert "private connection detail" not in str(error.value)
+    mock_openai.return_value.chat.completions.create.assert_called_once()
+
+
+def test_malformed_response_structure_is_rejected():
+    from local_agent.model_client import ModelResponseError
+
+    with patch("local_agent.model_client.OpenAI") as mock_openai:
+        mock_openai.return_value.chat.completions.create.return_value = None
+        client = ModelClient()
+
+        with pytest.raises(ModelResponseError, match="invalid response structure"):
+            client.complete(
+                model="test-model",
+                messages=[{"role": "user", "content": "Hello"}],
+            )
