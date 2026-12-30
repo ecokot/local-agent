@@ -11,7 +11,6 @@ from urllib.parse import urlsplit
 DEFAULT_BASE_URL = "http://localhost:1235/v1"
 DEFAULT_API_KEY = "lm-studio"
 DEFAULT_TIMEOUT = 120.0
-DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434/v1"
 
 
 class ModelConfigurationError(ValueError):
@@ -127,6 +126,7 @@ class ModelSettings:
                     raise ModelConfigurationError(
                         f"Provider '{name}' api_key_env must be a non-empty name"
                     )
+                env_name = env_name.strip()
                 api_key = values.get(env_name, "").strip()
                 if not api_key:
                     raise ModelConfigurationError(
@@ -175,7 +175,11 @@ def _validate_url(value: object, label: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ModelConfigurationError(f"{label} must be a valid HTTP(S) URL")
     url = value.strip()
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+        parsed.port
+    except ValueError:
+        raise ModelConfigurationError(f"{label} must be a valid HTTP(S) URL") from None
     if (
         parsed.scheme not in {"http", "https"}
         or not parsed.hostname
@@ -191,6 +195,10 @@ def _validate_url(value: object, label: str) -> str:
 
 
 def _validate_timeout(value: object, label: str) -> float:
+    if isinstance(value, bool):
+        raise ModelConfigurationError(
+            f"{label} must be a positive finite number"
+        )
     try:
         timeout = float(value)
     except (TypeError, ValueError) as error:
