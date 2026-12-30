@@ -18,7 +18,11 @@ class ModelRouter:
             if not model.strip():
                 raise ValueError(f"Model ID for role '{role}' cannot be empty")
 
-        provider_map = dict(providers or {role: "default" for role in models})
+        provider_map = dict(
+            providers
+            if providers is not None
+            else {role: "default" for role in models}
+        )
         if set(provider_map) != set(models):
             raise ValueError("Provider assignments must match configured model roles")
         for role, provider in provider_map.items():
