@@ -1,4 +1,3 @@
-
 from collections.abc import Sequence
 
 from openai import (
@@ -51,7 +50,7 @@ class ModelClient:
         messages: Sequence[dict[str, str]],
         temperature: float = 0.2,
     ) -> str:
-        if not model.strip():
+        if not isinstance(model, str) or not model.strip():
             raise ValueError("Model name cannot be empty")
 
         if not messages:
@@ -76,16 +75,16 @@ class ModelClient:
                 messages=list(messages),
                 temperature=temperature,
             )
-
-        except (APIConnectionError, APITimeoutError) as exc:
+        except (APIConnectionError, APITimeoutError):
             raise ModelConnectionError(
-                "Cannot connect to the model server"
-            ) from exc
-
-        except OpenAIError as exc:
+                "Cannot connect to the selected model server"
+            ) from None
+        except OpenAIError as error:
+            status_code = getattr(error, "status_code", None)
+            suffix = f" (HTTP {status_code})" if status_code is not None else ""
             raise ModelRequestError(
-                f"Model API error: {exc}"
-            ) from exc
+                f"Model API request failed{suffix}"
+            ) from None
 
         if not response.choices:
             raise ModelResponseError("Model returned no choices")
