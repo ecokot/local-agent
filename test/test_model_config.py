@@ -87,3 +87,94 @@ def test_api_key_is_not_exposed_in_settings_repr():
     })
 
     assert "do-not-log-this" not in repr(settings)
+
+
+def _write_provider_config(tmp_path, *, planner_provider="lm_studio",
+                           reviewer_provider="ollama", api_key_env=None):
+    key = (
+        f'api_key_env = "{api_key_env}"\n'
+        if api_key_env is not None else ""
+    )
+    path = tmp_path / "providers.toml"
+    path.write_text(
+        f"""
+[models]
+timeout = 90
+
+[models.providers.lm_studio]
+base_url = "http://localhost:1235/v1"
+{key}
+[models.providers.ollama]
+base_url = "http://localhost:11434/v1"
+
+[models.roles.planner]
+provider = "{planner_provider}"
+model = "planner-model"
+
+[models.roles.reviewer]
+provider = "{reviewer_provider}"
+model = "reviewer-model"
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_toml_config_routes_roles_to_separate_providers(tmp_path):
+    path = _write_provider_config(tmp_path)
+    settings = ModelSettings.from_toml(path, {})
+
+    assert settings.models == {
+        "planner": "planner-model",
+        "reviewer": "reviewer-model",
+    }
+    assert settings.providers == {
+        "planner": "lm_studio",
+        "reviewer": "ollama",
+    }
+    assert settings.endpoints["lm_studio"].base_url == DEFAULT_BASE_URL
+    assert settings.endpoints["ollama"].base_url == "http://localhost:11434/v1"
+    assert settings.timeout == 90
+
+
+def test_toml_config_supports_same_provider_for_both_roles(tmp_path):
+    path = _write_provider_config(
+        tmp_path, planner_provider="ollama", reviewer_provider="ollama"
+    )
+    settings = ModelSettings.from_toml(path, {})
+
+    assert settings.providers["planner"] == settings.providers["reviewer"]
+
+
+def test_toml_config_reads_secret_only_from_named_environment_variable(tmp_path):
+    path = _write_provider_config(tmp_path, api_key_env="LOCAL_TEST_PROVIDER_KEY")
+    settings = ModelSettings.from_toml(path, {"LOCAL_TEST_PROVIDER_KEY": "secret-value"})
+
+    assert settings.endpoints["lm_studio"].api_key == "secret-value"
+    assert "secret-value" not in repr(settings)
+    assert "secret-value" not in repr(settings.endpoints["lm_studio"])
+
+
+def test_toml_config_rejects_missing_referenced_secret(tmp_path):
+    path = _write_provider_config(tmp_path, api_key_env="MISSING_LOCAL_KEY")
+
+    with pytest.raises(ModelConfigurationError, match="MISSING_LOCAL_KEY"):
+        ModelSettings.from_toml(path, {})
+
+
+def test_toml_config_rejects_unknown_provider_before_client_creation(tmp_path):
+    path = _write_provider_config(tmp_path, planner_provider="unknown")
+
+    with pytest.raises(ModelConfigurationError, match="Unknown provider"):
+        ModelSettings.from_toml(path, {})
+
+
+def test_toml_config_rejects_invalid_endpoint_url(tmp_path):
+    path = _write_provider_config(tmp_path)
+    content = path.read_text(encoding="utf-8").replace(
+        "http://localhost:1235/v1", "file:///tmp/not-http"
+    )
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ModelConfigurationError, match="valid HTTP"):
+        ModelSettings.from_toml(path, {})
