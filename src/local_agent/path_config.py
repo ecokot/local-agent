@@ -41,7 +41,7 @@ _REQUIRED_PATH_FIELDS = {
 
 
 def load_application_paths(config_path: str | Path) -> ApplicationPaths:
-    """Load and validate paths from TOML; relative values use the TOML folder."""
+    """Load and validate paths; relative values use the TOML folder."""
     supplied_path = Path(config_path).expanduser()
     try:
         resolved_config = supplied_path.resolve(strict=True)
@@ -49,12 +49,15 @@ def load_application_paths(config_path: str | Path) -> ApplicationPaths:
             data: Any = tomllib.load(config_file)
     except (OSError, RuntimeError, ValueError, tomllib.TOMLDecodeError) as error:
         raise PathConfigurationError(
-            f"Cannot read paths configuration '{supplied_path}': {error}"
+            f"Cannot read application configuration '{supplied_path}': "
+            f"{type(error).__name__}"
         ) from error
 
-    if not isinstance(data, dict) or set(data) != {"paths"}:
+    if not isinstance(data, dict) or not {"paths"} <= set(data) or set(data) - {
+        "paths", "models"
+    }:
         raise PathConfigurationError(
-            "Configuration must contain only the [paths] section"
+            "Configuration must contain [paths] and optional [models] sections"
         )
 
     values = data["paths"]
@@ -88,7 +91,7 @@ def load_application_paths(config_path: str | Path) -> ApplicationPaths:
             resolved_values[field_name] = path.resolve()
         except (OSError, RuntimeError, ValueError) as error:
             raise PathConfigurationError(
-                f"Cannot resolve [paths].{field_name}: {error}"
+                f"Cannot resolve [paths].{field_name}: {type(error).__name__}"
             ) from error
 
     return ApplicationPaths(
