@@ -2,3 +2,24 @@
 database_path = "../local-agent-test-data/agent.db"
 trace_directory = "../local-agent-test-data/traces"
 workspace_path = "../local-agent-test-workspace"
+
+[models]
+timeout = 120
+
+[models.providers.lm_studio]
+base_url = "http://localhost:1235/v1"
+# Optional: the value is read from this environment variable, never from TOML.
+api_key_env = "LOCAL_AGENT_LM_STUDIO_API_KEY"
+
+[models.providers.ollama]
+base_url = "http://localhost:11434/v1"
+# Optional: the value is read from this environment variable, never from TOML.
+api_key_env = "LOCAL_AGENT_OLLAMA_API_KEY"
+
+[models.roles.planner]
+provider = "lm_studio"
+model = "qwen3.5_4b"
+
+[models.roles.reviewer]
+provider = "ollama"
+model = "qwen3.5:4b"
