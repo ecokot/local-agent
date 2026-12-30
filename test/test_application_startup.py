@@ -29,13 +29,14 @@ def _stub_model_dependencies(monkeypatch, app_module):
     class FakeModelClient:
         def __init__(self, **kwargs):
             self.closed = False
+            self.kwargs = kwargs
             clients.append(self)
 
         def close(self):
             self.closed = True
 
     monkeypatch.setattr(app_module, "ModelClient", FakeModelClient)
-    monkeypatch.setattr(app_module, "ModelRouter", lambda models: object())
+    monkeypatch.setattr(app_module, "ModelRouter", lambda *args: object())
     monkeypatch.setattr(app_module, "_build_orchestrator", lambda **kwargs: object())
     return clients
 
@@ -310,4 +311,82 @@ def test_main_rejects_missing_path_config_before_side_effects(
 
     assert error.value.code == 2
     assert clients == []
+    assert not (project_root / "data").exists()
+
+
+def test_main_creates_and_closes_both_provider_clients(
+    monkeypatch,
+    tmp_path,
+):
+    project_root = _set_project_root(monkeypatch, tmp_path, local_agent)
+    clients = _stub_model_dependencies(monkeypatch, local_agent)
+    config_path = tmp_path / "profile.toml"
+    config_path.write_text(
+        """
+[paths]
+database_path = "data/agent.db"
+trace_directory = "data/traces"
+workspace_path = "workspace"
+""",
+        encoding="utf-8",
+    )
+    endpoints = {
+        "lm_studio": SimpleNamespace(
+            base_url="http://localhost:1235/v1",
+            api_key="lm-studio",
+            timeout=90,
+        ),
+        "ollama": SimpleNamespace(
+            base_url="http://localhost:11434/v1",
+            api_key="ollama",
+            timeout=90,
+        ),
+    }
+    settings = SimpleNamespace(
+        models={"planner": "planner-model", "reviewer": "reviewer-model"},
+        providers={"planner": "lm_studio", "reviewer": "ollama"},
+        endpoints=endpoints,
+    )
+    monkeypatch.setattr(
+        local_agent.ModelSettings,
+        "from_toml",
+        classmethod(lambda cls, path: settings),
+    )
+
+    class FakeRecoveryManager:
+        def __init__(self, **kwargs):
+            pass
+
+        def recover(self):
+            return RecoveryResult(
+                recovered_task_ids=(),
+                waiting_for_approval_task_ids=(),
+                unresolved_tasks=(),
+            )
+
+    class FakeUserInterface:
+        def __init__(self, **kwargs):
+            pass
+
+        def run(self):
+            pass
+
+    captured = {}
+    monkeypatch.setattr(local_agent, "RecoveryManager", FakeRecoveryManager)
+    monkeypatch.setattr(local_agent, "UserInterface", FakeUserInterface)
+    monkeypatch.setattr(
+        local_agent,
+        "_build_orchestrator",
+        lambda **kwargs: captured.update(kwargs) or object(),
+    )
+
+    local_agent.main(["--config", str(config_path)])
+
+    assert len(clients) == 2
+    assert {client.kwargs["base_url"] for client in clients} == {
+        "http://localhost:1235/v1",
+        "http://localhost:11434/v1",
+    }
+    assert all(client.closed for client in clients)
+    assert set(captured["model_clients"]) == {"lm_studio", "ollama"}
     assert not (project_root / "data").exists()
