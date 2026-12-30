@@ -723,9 +723,11 @@ RunCommandTool не запускает команды самостоятельн
 
 Ограничения:
 
-- Значения endpoint, ключа и timeout по умолчанию соответствуют локальному OpenAI-compatible серверу.
-- Наличие ModelClient не означает, что Orchestrator уже использует его.
-- Ошибки транспортного уровня, API и содержимого ответа разделены типами исключений.
+- Поддерживает OpenAI-compatible Chat Completions для LM Studio и Ollama.
+- SDK retries отключены; при сбое выбранного endpoint автоматического переключения нет.
+- API-ошибки формируются без текста ответа сервера, чтобы не допустить утечки секретов.
+- Клиент не решает, какую роль или модель выбрать, и не выполняет локальные инструменты.
+- Жизненный цикл каждого созданного клиента контролируется composition root.
 
 ### 3.8 ModelRouter — выбор модели по роли
 
@@ -734,21 +736,20 @@ RunCommandTool не запускает команды самостоятельн
 
 Конструктор:
 
-- __init__(models: Mapping[str, str]) -> None
+- __init__(models: Mapping[str, str], providers: Mapping[str, str] | None = None) -> None
 
-Метод:
+Методы:
 
 - get_model(role: str) -> str
+- get_provider(role: str) -> str
 
-Назначение: вернуть имя модели по строковому ключу роли из переданного mapping.
+Назначение: вернуть точные model ID и provider ID, назначенные роли Planner или Reviewer.
 
-Ограничения:
+Если providers не передан, legacy-конфигурация назначает обеим ролям provider `default`. При передаче providers набор ключей обязан совпадать с набором ролей models.
 
-- Роли не закреплены отдельным Enum; набор ролей определяется конфигурацией вызывающего кода.
-- Не выбирает модель автоматически по сложности задачи и не вызывает ModelClient.
-- Не является агентным оркестратором.
+**ModelSettings** в `model_config.py` загружает и проверяет настройки из TOML либо legacy environment variables. Для новой схемы TOML объявляет endpoints `lm_studio` и `ollama`, timeout, а также независимые назначения `models.roles.planner` и `models.roles.reviewer`. Секреты берутся только из environment variables, указанных через `api_key_env`; значения ключей скрыты из repr.
 
-Ошибки: KeyError для неизвестной роли.
+Ошибки: ValueError для неизвестной роли или некорректного назначения; ModelConfigurationError для ошибочной конфигурации.
 
 ### 3.9 ContextManager — явный контекст сообщений
 
