@@ -11,7 +11,7 @@
 - **Постановка / её версия:** [LA-12-01-v1.md](../task/LA-12-01-v1.md), v1; одобрение подтверждено Planner после проверки Git-истории.
 - **Одобренный content hash исходного текста:** `b92c5491d65d69e381896ff50f1bd171f923d795`; актуальный файл содержит служебную запись об одобрении и имеет blob SHA `c6e22b94050a41bd1587f09dacce040804c1be09`.
 - **Базовая ветка и полный commit:** `main` — `0fe3c7da01422e657e448cfa0b79d5caa14b0664`.
-- **Проверенный итоговый HEAD:** автоматические проверки не запускались. Последний implementation HEAD до добавления этого отчёта: `71bb75ce0effc4f614a8df299f1b2ec08a1365f0`.
+- **Проверенный итоговый HEAD:** автоматические проверки не запускались. Последний code/test HEAD перед этой редакцией отчёта: `464f835a5f4385ba7eba145f95f22c2c702d62cc`.
 - **Среда выполнения:** GitHub repository connector; отдельная локальная рабочая копия и исполняемая среда проекта недоступны. Попытка получить репозиторий в контейнер завершилась ошибкой DNS при обращении к github.com.
 - **Рабочая ветка:** `stage-12-multi-provider-implementation`.
 - **Итоговый commit / PR:** PR не создавался; требуется продолжить после выполнения проверок.
@@ -71,7 +71,7 @@
 | `test/test_path_config.py` | изменён | Проверка совместимости `[paths]` с необязательной `[models]`. |
 | `docs/stage-12/report/LA-12-01-report.md` | добавлен | Этот фактический отчёт-передача Project Developer. |
 
-Изменений вне согласованного scope не обнаружено по сравнению GitHub base/head. До добавления отчёта GitHub compare показывал 15 файлов реализации/тестов/документации и 37 коммитов. С учётом отчёта — 16 файлов и 38 коммитов; merge base совпадает с указанным baseline. Отдельных изменений требований, промптов, Planner/Reviewer Protocol, execution/approval/recovery path и схем Plan/ReviewResult не выполнялось.
+Изменений вне согласованного scope не обнаружено по сравнению GitHub base/head. GitHub compare baseline → последний code/test commit показывает 16 файлов (включая отчёт) и 40 коммитов; merge base совпадает с указанным baseline. Отдельных изменений требований, промптов, Planner/Reviewer Protocol, execution/approval/recovery path и схем Plan/ReviewResult не выполнялось.
 
 ## 6. Технические решения и отклонения
 
@@ -94,7 +94,7 @@
 | Проверка | Команда / сценарий | Кто запускал | Среда | Результат | Подробности / commit |
 |---|---|---|---|---|---|
 | Целевые тесты | `uv run pytest test/test_model_client.py test/test_model_config.py test/test_model_router.py test/test_model_composition.py test/test_application_startup.py test/test_path_config.py` | не запускались | Developer execution environment недоступна; GitHub connector не предоставляет shell | не проверено | Попытка `git clone` в контейнер не удалась из-за DNS: `Could not resolve host: github.com`. |
-| Полный pytest | `uv run pytest` | не запускался | то же | не проверено | Требуется запуск на implementation HEAD `71bb75ce0effc4f614a8df299f1b2ec08a1365f0`. |
+| Полный pytest | `uv run pytest` | не запускался | то же | не проверено | Требуется запуск на implementation HEAD `464f835a5f4385ba7eba145f95f22c2c702d62cc`. |
 | Ruff / lint | `uv run ruff check .` | не запускался | то же | не проверено | Требуется запуск на implementation HEAD. |
 | Diff check | `git diff --check` | не запускался | то же | не проверено | Содержимое diff доступно через GitHub compare, но это не заменяет фактическую команду. |
 | Дополнительные проверки | Windows smoke tests: LM Studio, Ollama, смешанное назначение, недоступный выбранный endpoint | пользователь — ожидается | Windows, локальные серверы | не запускались | Выполнять после прохождения автоматических проверок. |
@@ -107,8 +107,8 @@
 
 - **Ветка:** `stage-12-multi-provider-implementation`
 - **Базовый commit:** `0fe3c7da01422e657e448cfa0b79d5caa14b0664`
-- **HEAD при передаче на ревизию:** `71bb75ce0effc4f614a8df299f1b2ec08a1365f0` — до commit этого отчёта.
-- **Итоговый commit:** реализация — `71bb75ce0effc4f614a8df299f1b2ec08a1365f0`; отчёт фиксируется отдельным последующим commit.
+- **HEAD при передаче на ревизию:** `464f835a5f4385ba7eba145f95f22c2c702d62cc` — до commit этого отчёта.
+- **Итоговый commit:** реализация и тесты — `464f835a5f4385ba7eba145f95f22c2c702d62cc`; изменения самого отчёта записываются отдельным commit.
 - **PR head SHA:** не создавался.
 - **PR:** нет.
 - **`git status`:** не запускался; локальная рабочая копия не доступна. Все изменения в удалённой ветке зафиксированы GitHub commits.
