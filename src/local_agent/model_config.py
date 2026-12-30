@@ -95,8 +95,12 @@ class ModelSettings:
         timeout = _validate_timeout(section["timeout"], "[models].timeout")
         raw_providers = section["providers"]
         raw_roles = section["roles"]
-        if not isinstance(raw_providers, dict) or not raw_providers:
-            raise ModelConfigurationError("[models.providers] must not be empty")
+        if not isinstance(raw_providers, dict) or set(raw_providers) != {
+            "lm_studio", "ollama"
+        }:
+            raise ModelConfigurationError(
+                "[models.providers] must define lm_studio and ollama"
+            )
         if not isinstance(raw_roles, dict) or set(raw_roles) != {"planner", "reviewer"}:
             raise ModelConfigurationError(
                 "[models.roles] must define exactly planner and reviewer"
