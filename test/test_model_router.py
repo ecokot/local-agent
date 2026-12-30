@@ -25,3 +25,31 @@ def test_get_model_rejects_unknown_role():
 def test_empty_models_are_rejected():
     with pytest.raises(ValueError):
         ModelRouter({})
+
+
+
+def test_router_returns_independent_provider_and_model_assignments():
+    router = ModelRouter(
+        {"planner": "planner-model", "reviewer": "reviewer-model"},
+        {"planner": "lm_studio", "reviewer": "ollama"},
+    )
+
+    assert router.get_model("planner") == "planner-model"
+    assert router.get_model("reviewer") == "reviewer-model"
+    assert router.get_provider("planner") == "lm_studio"
+    assert router.get_provider("reviewer") == "ollama"
+
+
+def test_router_defaults_legacy_roles_to_default_provider():
+    router = ModelRouter({"planner": "legacy-model", "reviewer": "legacy-model"})
+
+    assert router.get_provider("planner") == "default"
+    assert router.get_provider("reviewer") == "default"
+
+
+def test_router_rejects_incomplete_provider_assignments():
+    with pytest.raises(ValueError, match="match configured model roles"):
+        ModelRouter(
+            {"planner": "planner-model", "reviewer": "reviewer-model"},
+            {"planner": "lm_studio"},
+        )
