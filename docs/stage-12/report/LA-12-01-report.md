@@ -69,8 +69,9 @@
 | `test/test_model_composition.py` | изменён | Проверка назначения отдельных клиентов Planner и Reviewer. |
 | `test/test_application_startup.py` | изменён | Проверка создания и закрытия клиентов при startup. |
 | `test/test_path_config.py` | изменён | Проверка совместимости `[paths]` с необязательной `[models]`. |
+| `docs/stage-12/report/LA-12-01-report.md` | добавлен | Этот фактический отчёт-передача Project Developer. |
 
-Изменений вне согласованного scope не обнаружено по сравнению GitHub base/head. Сводка сравнения: 15 файлов изменено, 37 коммитов в рабочей ветке, merge base совпадает с указанным baseline. Отдельных изменений требований, промптов, Planner/Reviewer Protocol, execution/approval/recovery path и схем Plan/ReviewResult не выполнялось.
+Изменений вне согласованного scope не обнаружено по сравнению GitHub base/head. До добавления отчёта GitHub compare показывал 15 файлов реализации/тестов/документации и 37 коммитов. С учётом отчёта — 16 файлов и 38 коммитов; merge base совпадает с указанным baseline. Отдельных изменений требований, промптов, Planner/Reviewer Protocol, execution/approval/recovery path и схем Plan/ReviewResult не выполнялось.
 
 ## 6. Технические решения и отклонения
 
