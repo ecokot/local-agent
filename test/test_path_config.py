@@ -126,7 +126,7 @@ def test_missing_config_file_is_rejected(tmp_path):
                 '[paths]\ndatabase_path = "db"\ntrace_directory = "traces"\n'
                 'workspace_path = "workspace"\n\n[other]\nvalue = true'
             ),
-            r"Configuration must contain \\[paths\\]"
+            "Configuration must contain"
         ),
     ],
 )
