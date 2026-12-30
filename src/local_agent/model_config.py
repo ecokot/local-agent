@@ -92,6 +92,8 @@ class ModelSettings:
                 "[models] must contain only timeout, providers, and roles"
             )
 
+        if "timeout" not in section:
+            raise ModelConfigurationError("[models].timeout is required")
         timeout = _validate_timeout(section["timeout"], "[models].timeout")
         raw_providers = section["providers"]
         raw_roles = section["roles"]
