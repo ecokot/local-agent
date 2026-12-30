@@ -1079,8 +1079,12 @@ ExecutionRecorder поддерживает несколько Execution для �
 | test/test_approval_model.py                            | Модель Approval и копирование параметров.                                                                                        |
 | test/test_context_manager.py                           | Добавление, получение и очистка сообщений.                                                                                       |
 | test/test_execution_recorder.py                        | Запись выполнений, событий и trace-файлов, восстановление/целостность журнала.                                                   |
-| test/test_model_client.py                              | Вызов локального OpenAI-compatible API и обработка ошибок клиента.                                                               |
-| test/test_model_router.py                              | Выбор модели по роли и неизвестные роли.                                                                                         |
+| test/test_model_client.py                              | Chat Completions, ошибки соединения/API/ответа, отсутствие retry, закрытие клиента и защита секретов.                             |
+| test/test_model_router.py                              | Выбор model ID и provider по ролям, legacy default и некорректные назначения.                                                      |
+| test/test_model_config.py                              | TOML endpoints и назначения ролей, env-секреты, строгая схема и legacy env-совместимость.                                        |
+| test/test_model_composition.py                         | Выбор отдельного ModelClient для Planner и Reviewer при общей композиции Python execution path.                                  |
+| test/test_application_startup.py                       | Startup/recovery lifecycle, валидация настроек до ресурсов и закрытие клиентов.                                                  |
+| test/test_path_config.py                               | TOML-конфигурация путей, совместимость [paths] и необязательной [models] секции.                                                  |
 | test/test_orchestrator.py                              | Подготовка задачи, планирование, выполнение, ревью и обработка ошибок.                                                           |
 | test/test_plan_approval.py                             | Согласование плана и запрет выполнения без одобрения.                                                                            |
 | test/test_plan_models.py                               | Валидация Plan и PlanStep.                                                                                                       |
