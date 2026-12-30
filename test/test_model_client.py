@@ -166,3 +166,29 @@ def test_malformed_response_structure_is_rejected():
                 model="test-model",
                 messages=[{"role": "user", "content": "Hello"}],
             )
+
+
+def test_timeout_error_is_classified_without_retry(monkeypatch):
+    from local_agent.model_client import ModelConnectionError
+
+    class FakeTimeoutError(Exception):
+        pass
+
+    monkeypatch.setattr(
+        "local_agent.model_client.APITimeoutError",
+        FakeTimeoutError,
+    )
+    with patch("local_agent.model_client.OpenAI") as mock_openai:
+        mock_openai.return_value.chat.completions.create.side_effect = (
+            FakeTimeoutError("private timeout detail")
+        )
+        client = ModelClient()
+
+        with pytest.raises(ModelConnectionError) as error:
+            client.complete(
+                model="test-model",
+                messages=[{"role": "user", "content": "Hello"}],
+            )
+
+    assert "private timeout detail" not in str(error.value)
+    mock_openai.return_value.chat.completions.create.assert_called_once()
