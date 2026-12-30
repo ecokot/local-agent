@@ -124,9 +124,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     except (PathConfigurationError, ValueError) as error:
         parser.error(str(error))
 
-    router = ModelRouter(
-        settings.models,
-        getattr(settings, "providers", None),
+    configured_providers = getattr(settings, "providers", None)
+    router = (
+        ModelRouter(settings.models, configured_providers)
+        if configured_providers
+        else ModelRouter(settings.models)
     )
     endpoints = getattr(settings, "endpoints", None)
     if endpoints:
