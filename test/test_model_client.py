@@ -92,3 +92,37 @@ def test_complete_rejects_malformed_message_before_request():
             )
 
         mock_openai.return_value.chat.completions.create.assert_not_called()
+
+
+
+def test_client_disables_sdk_retries_and_closes_http_client():
+    with patch("local_agent.model_client.OpenAI") as mock_openai:
+        client = ModelClient(
+            base_url="http://localhost:11434/v1",
+            api_key="ollama",
+        )
+
+        assert mock_openai.call_args.kwargs["max_retries"] == 0
+        client.close()
+        mock_openai.return_value.close.assert_called_once()
+
+
+def test_api_error_does_not_expose_server_error_text_or_credentials():
+    from openai import OpenAIError
+
+    from local_agent.model_client import ModelRequestError
+
+    with patch("local_agent.model_client.OpenAI") as mock_openai:
+        mock_openai.return_value.chat.completions.create.side_effect = (
+            OpenAIError("secret-value echoed by server")
+        )
+        client = ModelClient(api_key="secret-value")
+
+        with pytest.raises(ModelRequestError) as error:
+            client.complete(
+                model="test-model",
+                messages=[{"role": "user", "content": "Hello"}],
+            )
+
+    assert "secret-value" not in str(error.value)
+    assert "secret-value" not in repr(error.value)
