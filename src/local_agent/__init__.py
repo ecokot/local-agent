@@ -116,13 +116,14 @@ def main(argv: Sequence[str] | None = None) -> None:
             if args.config is not None
             else ApplicationPaths.defaults(project_root)
         )
-        settings = (
-            ModelSettings.from_toml(args.config)
-            if args.config is not None
-            else ModelSettings.from_env()
-        )
-    except (PathConfigurationError, ValueError) as error:
+    except PathConfigurationError as error:
         parser.error(str(error))
+
+    settings = (
+        ModelSettings.from_toml(args.config)
+        if args.config is not None
+        else ModelSettings.from_env()
+    )
 
     configured_providers = getattr(settings, "providers", None)
     router = (
