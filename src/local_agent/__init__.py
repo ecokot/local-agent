@@ -134,8 +134,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     endpoints = getattr(settings, "endpoints", None)
     if endpoints:
         model_clients: dict[str, ModelClient] = {}
+        used_providers = set(configured_providers.values())
         try:
             for provider, endpoint in endpoints.items():
+                if provider not in used_providers:
+                    continue
                 model_clients[provider] = ModelClient(
                     base_url=endpoint.base_url,
                     api_key=endpoint.api_key,
