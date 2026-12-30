@@ -142,3 +142,24 @@ def test_rejects_non_table_paths_section(tmp_path):
 
     with pytest.raises(PathConfigurationError, match=r"\[paths\] must be"):
         load_application_paths(config_path)
+
+
+def test_loads_paths_with_optional_models_section(tmp_path):
+    config_path = _write_config(
+        tmp_path,
+        """
+[paths]
+database_path = "db/agent.db"
+trace_directory = "db/traces"
+workspace_path = "workspace"
+
+[models]
+timeout = 90
+""",
+    )
+
+    paths = load_application_paths(config_path)
+
+    assert paths.database_path == (tmp_path / "settings/db/agent.db").resolve()
+    assert paths.trace_directory == (tmp_path / "settings/db/traces").resolve()
+    assert paths.workspace_path == (tmp_path / "settings/workspace").resolve()
