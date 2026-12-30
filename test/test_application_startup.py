@@ -24,6 +24,11 @@ def _stub_model_dependencies(monkeypatch, app_module):
         "from_env",
         classmethod(lambda cls: settings),
     )
+    monkeypatch.setattr(
+        app_module.ModelSettings,
+        "from_toml",
+        classmethod(lambda cls, path: settings),
+    )
     clients = []
 
     class FakeModelClient:
