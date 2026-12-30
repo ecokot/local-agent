@@ -53,3 +53,8 @@ def test_router_rejects_incomplete_provider_assignments():
             {"planner": "planner-model", "reviewer": "reviewer-model"},
             {"planner": "lm_studio"},
         )
+
+
+def test_router_rejects_explicitly_empty_provider_assignments():
+    with pytest.raises(ValueError, match="match configured model roles"):
+        ModelRouter({"planner": "planner-model"}, {})
